@@ -19,17 +19,17 @@ namespace
     }
     juce::Font headFont (float size)
     {
-        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSans_Regular_ttf, Dark4kFontData::LiberationSans_Regular_ttfSize);
+        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSansRegular_ttf, Dark4kFontData::LiberationSansRegular_ttfSize);
         return juce::Font (juce::FontOptions (tf).withHeight (size));
     }
     juce::Font numberFont (float size)
     {
-        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSans_Bold_ttf, Dark4kFontData::LiberationSans_Bold_ttfSize);
+        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSansBold_ttf, Dark4kFontData::LiberationSansBold_ttfSize);
         return juce::Font (juce::FontOptions (tf).withHeight (size));
     }
     juce::Font labelFont (float size)
     {
-        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSans_Regular_ttf, Dark4kFontData::LiberationSans_Regular_ttfSize);
+        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSansRegular_ttf, Dark4kFontData::LiberationSansRegular_ttfSize);
         return juce::Font (juce::FontOptions (tf).withHeight (size));
     }
     juce::Point<float> polar (juce::Point<float> c, float angle, float r)
