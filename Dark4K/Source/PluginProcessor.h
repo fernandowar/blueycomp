@@ -1,5 +1,7 @@
 #pragma once
 
+#include <juce_dsp/juce_dsp.h>
+#include "IronEngine.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
 #include "Dark4kDsp.h"
@@ -62,7 +64,7 @@ private:
     {
         float eqGain[4] {}, eqFreq[4] {}, hpf = 1, lpf = 1, thrDb = 0, atk = 1, makeupDb = 0,
               satBias = 0, trimDb = 0, lrGain = 0, outDb = 0,
-              sumDrive = 0, sumBias = 0, sumLow = 0, sumXt = 0;
+              ironDrift = 0;
     } var;
     std::atomic<int> channel { 1 };
     std::atomic<bool> varDirty { true };
@@ -89,16 +91,22 @@ private:
     float gateLevel = 0, gateGainDb = 0, gateHold = 0;
 
     juce::SmoothedValue<float> thresholdDb, makeupGain, inGain, outGain, wetMix, gateThrDb, gateRangeDb;
-    juce::SmoothedValue<float> eqMix, dynMix, compMix, sumAmt, soloMute;
-    // Summing por canal (estilo NLS): saturacion + bump de graves + crosstalk, distinta en cada canal
-    float sumLow[2] {}, sumLowCoeff = 0.02f;
+    juce::SmoothedValue<float> eqMix, dynMix, compMix, soloMute;
+    // Color "detras de camara": transformador de Dark Transformer (4x oversampling) + saturacion Dark VCA
+    static constexpr int kIronOrder = 2;
+    static constexpr float kIronDriveDb = 3.0f, kIronMix = 0.5f;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
+    iron::Channel ironCh[2];
+    std::array<std::vector<float>, 2> ironDryLine;
+    juce::AudioBuffer<float> dryBuf;
+    int ironLatency = 0, ironPos = 0, maxBlock = 512;
     // SOLO en sitio: compartido entre todas las instancias del mismo proceso (como el solo de una consola)
     bool soloRegistered = false;
 
     std::atomic<float>* prm[40] {};
     enum P { pInTrim, pPhase, pLevel, pBypass, pEqIn, pEqBlack, pFiltIn, pHpf, pLpf,
              pHfG, pHfF, pHfBell, pHmfG, pHmfF, pHmfQ, pLmfG, pLmfF, pLmfQ, pLfG, pLfF, pLfBell,
-             pDynIn, pThr, pAtk, pRel, pMakeup, pGateThr, pGateRange, pCut, pSolo, pRatio, pGateRel, pCompIn, pGateIn, pSum, pCount };
+             pDynIn, pThr, pAtk, pRel, pMakeup, pGateThr, pGateRange, pCut, pSolo, pRatio, pGateRel, pCompIn, pGateIn, pCount };
 
     static std::atomic<int>& soloCount() { static std::atomic<int> c { 0 }; return c; }
 

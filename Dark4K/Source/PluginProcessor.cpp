@@ -47,8 +47,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
     { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (lo, hi, 0.1f), def, Attr().withLabel ("dB"))); };
     auto hz = [&] (const char* id, const char* name, float lo, float hi, float def)
     { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, logRange (lo, hi, 1.0f), def, Attr().withLabel ("Hz").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); }))); };
-    auto hzs = [&] (const char* id, const char* name, std::vector<float> stops, float def)
-    { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, stopRange (std::vector<float> (stops)), def, Attr().withLabel ("Hz").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); }))); };
+    auto hzs = [&] (const char* id, const char* name, std::vector<float> stops, float def, bool outAtEnd = false)
+    {
+        const float lo = stops.front(), hi = stops.back();
+        l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, stopRange (std::vector<float> (stops)), def,
+            Attr().withLabel ("Hz").withStringFromValueFunction ([outAtEnd, lo, hi] (float x, int)
+            {
+                // en la posicion OUT el filtro esta apagado
+                if (outAtEnd && ((lo < 100.0f && x <= lo + 0.5f) || (lo > 100.0f && x >= hi - 0.5f))) return juce::String ("OUT");
+                return juce::String ((int) std::lround (x));
+            })));
+    };
     auto sw = [&] (const char* id, const char* name, bool def)
     { l.add (std::make_unique<B> (juce::ParameterID { id, 1 }, name, def)); };
 
@@ -82,9 +91,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
 
     sw ("eqin", "EQ In", true);
     sw ("eqblack", "EQ Black", false);
-    sw ("filtin", "Filters In", true);
-    hzs ("hpf", "High Pass", { 16, 20, 70, 120, 200, 300, 350 }, 16.0f);
-    hzs ("lpf", "Low Pass", { 3000, 3500, 4000, 5000, 8000, 12000, 22000 }, 22000.0f);
+    sw ("filtin", "Filters In", false);
+    hzs ("hpf", "High Pass", { 16, 20, 70, 120, 200, 300, 350 }, 16.0f, true);
+    hzs ("lpf", "Low Pass", { 3000, 3500, 4000, 5000, 8000, 12000, 22000 }, 22000.0f, true);
 
     db ("hfg", "HF Gain", -15.0f, 15.0f, 0.0f);
     hzs ("hff", "HF Freq", { 1500, 2000, 5000, 8000, 10000, 14000, 16000 }, 8000.0f);
@@ -101,19 +110,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
 
     sw ("dynin", "Dyn In", true);
     sw ("compin", "Comp In", true);
-    sw ("gatein", "Gate In", true);
-    l.add (std::make_unique<F> (juce::ParameterID { "sum", 1 }, "Summing", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, Attr().withLabel ("%")));
+    sw ("gatein", "Gate In", false);
 
     // Threshold estilo SSL: la perilla va de +10 dB (izquierda) a -20 dB (derecha), con rango extendido a -30
     juce::NormalisableRange<float> thr (
         -30.0f, 10.0f,
         [] (float s, float e, float pr) { return e - pr * (e - s); },
         [] (float s, float e, float v) { return (e - v) / (e - s); },
-        [] (float s, float e, float v) { return juce::jlimit (s, e, std::round (v * 10.0f) / 10.0f); });
-    l.add (std::make_unique<F> (juce::ParameterID { "threshold", 1 }, "Threshold", thr, 10.0f, Attr().withLabel ("dB")));
+        [] (float s, float e, float v) { return juce::jlimit (s, e, std::round (v)); });
+    l.add (std::make_unique<F> (juce::ParameterID { "threshold", 1 }, "Threshold", thr, 10.0f,
+                                Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
     l.add (std::make_unique<C> (juce::ParameterID { "attack", 1 }, "Attack",
                                 juce::StringArray { "1 ms (fast)", "10 ms (mid)", "30 ms (slow)" }, 2));
-    l.add (std::make_unique<F> (juce::ParameterID { "release", 1 }, "Release", logRange (0.1f, 1.2f), 0.4f,
+    l.add (std::make_unique<F> (juce::ParameterID { "release", 1 }, "Release", logRange (0.1f, 1.2f), 0.1f,
                                 Attr().withLabel ("s").withStringFromValueFunction ([] (float x, int) { return juce::String (x, 2); })));
     {
         // Ratio SSL: 1, 2, 3, 5, 8, 20, inf (marcas equidistantes)
@@ -126,7 +135,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
                                     Attr().withStringFromValueFunction ([] (float x, int) { return x >= 50.0f ? juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x9e")) : juce::String (x, 1) + ":1"; })));
     }
     db ("makeup", "Makeup", 0.0f, 15.0f, 0.0f);
-    db ("gatethr", "Gate Threshold", -70.0f, 0.0f, -70.0f);
+    l.add (std::make_unique<F> (juce::ParameterID { "gatethr", 1 }, "Gate Threshold", juce::NormalisableRange<float> (-70.0f, 0.0f, 1.0f), -70.0f,
+                                Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return x <= -69.5f ? juce::String ("OFF") : juce::String ((int) std::lround (x)); })));
     db ("gaterange", "Gate Range", 0.0f, 40.0f, 0.0f);
     l.add (std::make_unique<F> (juce::ParameterID { "gaterel", 1 }, "Gate Release", logRange (0.1f, 4.0f), 0.2f,
                                 Attr().withLabel ("s").withStringFromValueFunction ([] (float x, int) { return juce::String (x, 2); })));
@@ -141,7 +151,7 @@ Dark4kAudioProcessor::Dark4kAudioProcessor()
 {
     const char* ids[pCount] = { "intrim", "phase", "level", "bypass", "eqin", "eqblack", "filtin", "hpf", "lpf",
                                 "hfg", "hff", "hfbell", "hmfg", "hmff", "hmfq", "lmfg", "lmff", "lmfq", "lfg", "lff", "lfbell",
-                                "dynin", "threshold", "attack", "release", "makeup", "gatethr", "gaterange", "cut", "solo", "ratio", "gaterel", "compin", "gatein", "sum" };
+                                "dynin", "threshold", "attack", "release", "makeup", "gatethr", "gaterange", "cut", "solo", "ratio", "gaterel", "compin", "gatein" };
     for (int i = 0; i < pCount; ++i) prm[i] = apvts.getRawParameterValue (ids[i]);
 
     // Cada instancia nueva nace como un canal distinto de la consola
@@ -172,11 +182,7 @@ void Dark4kAudioProcessor::setChannel (int ch)
     var.trimDb = u (0.12f);
     var.lrGain = u (0.004f);
     var.outDb = u (0.1f);
-    // Summing: cada canal con su propio caracter (drive, asimetria, graves, crosstalk)
-    var.sumDrive = u (0.35f);
-    var.sumBias = u (1.0f);
-    var.sumLow = u (0.5f);
-    var.sumXt = u (0.6f);
+    var.ironDrift = u (1.0f);
     varDirty.store (true);
 }
 
@@ -195,7 +201,7 @@ bool Dark4kAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
     return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
 }
 
-void Dark4kAudioProcessor::prepareToPlay (double sr, int)
+void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampleRate = sr;
     const auto coeffFor = [sr] (float ms) { return 1.0f - std::exp (-1.0f / (0.001f * ms * (float) sr)); };
@@ -226,10 +232,19 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int)
     eqMix.reset (sr, 0.01);        eqMix.setCurrentAndTargetValue (prm[pEqIn]->load() > 0.5f ? 1.0f : 0.0f);
     dynMix.reset (sr, 0.01);       dynMix.setCurrentAndTargetValue (prm[pDynIn]->load() > 0.5f ? 1.0f : 0.0f);
     compMix.reset (sr, 0.01);      compMix.setCurrentAndTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
-    sumAmt.reset (sr, 0.05);       sumAmt.setCurrentAndTargetValue (prm[pSum]->load() * 0.01f);
     soloMute.reset (sr, 0.02);     soloMute.setCurrentAndTargetValue (1.0f);
-    sumLow[0] = sumLow[1] = 0.0f;
-    sumLowCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 110.0f / (float) sr);
+
+    // Transformador "detras de camara" (mismo motor de Dark Transformer)
+    maxBlock = juce::jmax (1, samplesPerBlock);
+    oversampling = std::make_unique<juce::dsp::Oversampling<float>> (
+        2, kIronOrder, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+    oversampling->initProcessing ((size_t) maxBlock);
+    ironLatency = (int) std::lround (oversampling->getLatencyInSamples());
+    setLatencySamples (ironLatency);
+    const double osRate = sr * (double) (1 << kIronOrder);
+    for (int ch = 0; ch < 2; ++ch) { ironCh[ch].prepare (sr, osRate, ch); ironDryLine[(size_t) ch].assign ((size_t) ironLatency + 1, 0.0f); }
+    ironPos = 0;
+    dryBuf.setSize (2, maxBlock, false, true, false);
     varDirty.store (true);
 }
 
@@ -286,6 +301,56 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     varDirty.store (false);
     const Variation v = var;
 
+    // ---- Transformador "detras de camara" (motor de Dark Transformer, 4x) ----
+    // Deja en buffer la senal con color y en dryBuf la senal original alineada (misma latencia)
+    if (dryBuf.getNumSamples() < numSamples) dryBuf.setSize (2, numSamples, false, false, true);
+    if (oversampling != nullptr)
+    {
+        const float g = juce::Decibels::decibelsToGain (kIronDriveDb), invG = 1.0f / g;
+        const int lineLen = ironLatency + 1;
+        for (int start = 0; start < numSamples; start += maxBlock)
+        {
+            const int n = juce::jmin (maxBlock, numSamples - start);
+            float* io[2] = { buffer.getWritePointer (0, start), buffer.getWritePointer (numCh > 1 ? 1 : 0, start) };
+            float* dr[2] = { dryBuf.getWritePointer (0, start), dryBuf.getWritePointer (1, start) };
+            const int pos0 = ironPos;
+            // 1) guardar seco (con retardo), drive y corte de graves del trafo de entrada
+            for (int i = 0; i < n; ++i)
+            {
+                const int lp = (pos0 + i) % lineLen, rp = (lp + 1) % lineLen;
+                for (int ch = 0; ch < numCh; ++ch)
+                {
+                    auto& line = ironDryLine[(size_t) ch];
+                    line[(size_t) lp] = io[ch][i];
+                    dr[ch][i] = line[(size_t) rp];
+                    io[ch][i] = ironCh[ch].processPre (io[ch][i] * g);
+                }
+            }
+            // 2) nucleo y etapas a 4x
+            {
+                juce::dsp::AudioBlock<float> block (io, (size_t) numCh, (size_t) n);
+                auto up = oversampling->processSamplesUp (block);
+                for (size_t ch = 0; ch < up.getNumChannels(); ++ch)
+                {
+                    auto* d = up.getChannelPointer (ch);
+                    for (size_t i = 0; i < up.getNumSamples(); ++i) d[i] = ironCh[ch].processOversampled (d[i]);
+                }
+                oversampling->processSamplesDown (block);
+            }
+            // 3) curva de profundidad, compensacion de ganancia y mezcla alineada
+            for (int i = 0; i < n; ++i)
+                for (int ch = 0; ch < numCh; ++ch)
+                {
+                    float w = ironCh[ch].processPost (io[ch][i]) * invG;
+                    w = std::isfinite (w) ? w : 0.0f;
+                    io[ch][i] = dr[ch][i] + kIronMix * (w - dr[ch][i]);
+                }
+            ironPos = (pos0 + n) % lineLen;
+        }
+    }
+    else
+        for (int ch = 0; ch < numCh; ++ch) dryBuf.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+
     const int atkIdx = juce::jlimit (0, 2, (int) std::round (prm[pAtk]->load()));
     const float relCoeff = 1.0f - std::exp (-1.0f / (juce::jmax (0.05f, prm[pRel]->load()) * (float) sampleRate));
     const float attackCoeff = 1.0f - std::exp (-1.0f / (0.001f * kAttackMs[atkIdx] * v.atk * (float) sampleRate));
@@ -313,7 +378,6 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     eqMix.setTargetValue (prm[pEqIn]->load() > 0.5f ? 1.0f : 0.0f);
     dynMix.setTargetValue (prm[pDynIn]->load() > 0.5f ? 1.0f : 0.0f);
     compMix.setTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
-    sumAmt.setTargetValue (prm[pSum]->load() * 0.01f);
 
     const float slope = 1.0f - 1.0f / juce::jmax (1.0f, prm[pRatio]->load());
     const float gateAtk = 1.0f - std::exp (-1.0f / (0.0004f * (float) sampleRate));
@@ -336,14 +400,13 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float eqM = eqMix.getNextValue();
         const float dynM = dynMix.getNextValue();
         const float cM = compMix.getNextValue();
-        const float sAmt = sumAmt.getNextValue();
         const float sMute = soloMute.getNextValue();
 
         float dry[2] { 0, 0 }, w[2] { 0, 0 };
         for (int ch = 0; ch < numCh; ++ch)
         {
-            dry[ch] = data[ch][i];
-            w[ch] = dry[ch] * ig * phaseSign;
+            dry[ch] = dryBuf.getReadPointer (ch)[i];
+            w[ch] = data[ch][i] * ig * phaseSign;
             inPk[ch] = juce::jmax (inPk[ch], std::abs (w[ch]));
         }
 
@@ -411,8 +474,9 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
             // Saturación del Dark VCA. "Dinámica": el drive sube un poco con la compresión (el VCA
             // trabajando = más color), y cada canal tiene su propia asimetría/tolerancia.
-            const float gain = juce::Decibels::decibelsToGain (-gr) * mk;
-            const float drive = kSatDrive * (1.0f + 0.012f * gr);
+            const float grEff = gr * cM;                       // COMP fuera: sin reduccion, pero el color del VCA queda
+            const float gain = juce::Decibels::decibelsToGain (-grEff) * (1.0f + cM * (mk - 1.0f));
+            const float drive = kSatDrive * (1.0f + 0.012f * grEff);
             const float biasCh[2] = { 0.004f + v.satBias, 0.006f + v.satBias };
             const float gainCh[2] = { 1.0f, 0.994f + v.lrGain };
 
@@ -446,32 +510,8 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             }
             for (int ch = 0; ch < numCh; ++ch)
             {
-                const float out = dyn[ch] + cM * (wet[ch] - dyn[ch]);   // COMP fuera = solo la puerta
-                w[ch] = w[ch] + dynM * (out - w[ch]);
+                w[ch] = w[ch] + dynM * (wet[ch] - w[ch]);
             }
-        }
-
-        // ---- Summing de canal (estilo NLS / mixer): saturacion + graves + crosstalk, distintos por canal ----
-        if (sAmt > 0.0005f)
-        {
-            float y[2] { w[0], w[1] };
-            const float k = 1.2f * sAmt * (1.0f + v.sumDrive);
-            const float b = 0.05f * sAmt * v.sumBias;
-            const float tb = std::tanh (b);
-            const float bump = 0.10f * sAmt * (1.0f + v.sumLow);
-            for (int ch = 0; ch < numCh; ++ch)
-            {
-                sumLow[ch] += sumLowCoeff * (w[ch] - sumLow[ch]);
-                const float s = w[ch] + bump * sumLow[ch];
-                y[ch] = (std::tanh (k * s + b) - tb) / (k * (1.0f - tb * tb));
-            }
-            if (numCh == 2)
-            {
-                const float xt = 0.015f * sAmt * (1.0f + v.sumXt);
-                const float a = y[0], c = y[1];
-                y[0] = a + xt * c; y[1] = c + xt * a;
-            }
-            for (int ch = 0; ch < numCh; ++ch) w[ch] = y[ch];
         }
 
         for (int ch = 0; ch < numCh; ++ch)

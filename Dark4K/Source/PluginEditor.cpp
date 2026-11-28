@@ -380,12 +380,10 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     addKnob ("ratio", "RATIO", "", silver, 3.0, { { 1, "1" }, { 2, "2" }, { 3, "3" }, { 5, "5" }, { 8, "8" }, { 20, "20" }, { 100, juce::String::fromUTF8 ("\xe2\x88\x9e") } });
     addKnob ("threshold", "THRESHOLD", "", silver, 10.0,
              { { 10, "+10" }, { 5, "+5" }, { 0, "0" }, { -5, "-5" }, { -10, "-10" }, { -15, "-15" }, { -20, "-20" } });
-    addKnob ("release", "RELEASE", "", silver, 0.4, { { 0.1, ".1" }, { 0.2, ".2" }, { 0.4, ".4" }, { 0.8, ".8" }, { 1.2, "1.2" } });
+    addKnob ("release", "RELEASE", "", silver, 0.1, { { 0.1, ".1" }, { 0.2, ".2" }, { 0.4, ".4" }, { 0.8, ".8" }, { 1.2, "1.2" } });
     addKnob ("gatethr", "THRESHOLD", "", green, -70.0, { { -70, "OFF" }, { -50, "-50" }, { -30, "-30" }, { -10, "-10" }, { 0, "0" } });
     addKnob ("gaterange", "RANGE", "", green, 0.0, { { 0, "0" }, { 10, "10" }, { 20, "20" }, { 30, "30" }, { 40, "40" } });
     addKnob ("gaterel", "RELEASE", "", green, 0.2, { { 0.1, ".1" }, { 0.2, ".2" }, { 0.4, ".4" }, { 1, "1" }, { 2, "2" }, { 4, "4" } });
-
-    addKnob ("sum", "SUMMING", "", silver, 50.0, { { 0, "0" }, { 25, "" }, { 50, "5" }, { 75, "" }, { 100, "10" } });
 
     const juce::Colour none = juce::Colours::transparentBlack;
     addToggle ("bypass", "PWR", none, true, true);
@@ -580,12 +578,11 @@ void Dark4kAudioProcessorEditor::resized()
     btn ("dynin", 766, 366, 36, 50);
     btn ("compin", 858, 272, 64, 32);
     btn ("gatein", 858, 462, 64, 32);
-    place ("sum", 905, 806, 21, 1.30f);
     place ("gatethr", 890, 393, 21, 1.50f);
     place ("gaterange", 781, 478, 21, 1.50f);
     place ("gaterel", 781, 596, 21, 1.50f);
     ladderBox = { 846.0f, 506.0f, 98.0f, 88.0f };
-    eqScreen = { 724.0f, 764.0f, 144.0f, 100.0f };
+    eqScreen = { 724.0f, 764.0f, 222.0f, 100.0f };
 }
 
 void Dark4kAudioProcessorEditor::timerCallback()
@@ -977,6 +974,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v4.1", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

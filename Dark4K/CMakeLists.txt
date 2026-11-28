@@ -5,7 +5,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "" FORCE)
 endif()
 
-project(Dark4K VERSION 4.0.0)
+project(Dark4K VERSION 4.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,7 +53,8 @@ juce_add_binary_data(Dark4kFonts
 
 target_sources(Dark4K PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/IronEngine.cpp)
 
 target_compile_definitions(Dark4K PUBLIC
     JUCE_WEB_BROWSER=0
