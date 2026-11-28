@@ -67,6 +67,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    // La interfaz se dibuja al 80 %: la escala del host se multiplica por este factor
+    void setScaleFactor (float s) override { juce::AudioProcessorEditor::setScaleFactor (s * 0.80f); }
     void mouseDown (const juce::MouseEvent&) override;
 
 private:

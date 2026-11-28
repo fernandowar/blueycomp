@@ -12,7 +12,7 @@ class Dark4kAudioProcessor : public juce::AudioProcessor
 {
 public:
     Dark4kAudioProcessor();
-    ~Dark4kAudioProcessor() override = default;
+    ~Dark4kAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -61,12 +61,15 @@ private:
     struct Variation
     {
         float eqGain[4] {}, eqFreq[4] {}, hpf = 1, lpf = 1, thrDb = 0, atk = 1, makeupDb = 0,
-              satBias = 0, trimDb = 0, lrGain = 0, outDb = 0;
+              satBias = 0, trimDb = 0, lrGain = 0, outDb = 0,
+              sumDrive = 0, sumBias = 0, sumLow = 0, sumXt = 0;
     } var;
     std::atomic<int> channel { 1 };
     std::atomic<bool> varDirty { true };
 
     // Ajustes fijos del VCA (los mismos del Dark VCA)
+    // el threshold del panel (+10..-20) actua 12 dB mas abajo: comprime antes
+    static constexpr float kThrOffsetDb = 12.0f;
     static constexpr float kRatio = 3.0f, kKneeDb = 3.0f, kSatDrive = 1.25f, kDepth = 0.4f;
     static constexpr float kRelFixedMs = 100.0f, kRelFastMs = 100.0f, kRelSlowMs = 1200.0f, kAtkSlowMs = 300.0f;
 
@@ -86,12 +89,18 @@ private:
     float gateLevel = 0, gateGainDb = 0, gateHold = 0;
 
     juce::SmoothedValue<float> thresholdDb, makeupGain, inGain, outGain, wetMix, gateThrDb, gateRangeDb;
-    juce::SmoothedValue<float> eqMix, dynMix;
+    juce::SmoothedValue<float> eqMix, dynMix, compMix, sumAmt, soloMute;
+    // Summing por canal (estilo NLS): saturacion + bump de graves + crosstalk, distinta en cada canal
+    float sumLow[2] {}, sumLowCoeff = 0.02f;
+    // SOLO en sitio: compartido entre todas las instancias del mismo proceso (como el solo de una consola)
+    bool soloRegistered = false;
 
     std::atomic<float>* prm[40] {};
     enum P { pInTrim, pPhase, pLevel, pBypass, pEqIn, pEqBlack, pFiltIn, pHpf, pLpf,
              pHfG, pHfF, pHfBell, pHmfG, pHmfF, pHmfQ, pLmfG, pLmfF, pLmfQ, pLfG, pLfF, pLfBell,
-             pDynIn, pThr, pAtk, pRel, pMakeup, pGateThr, pGateRange, pCut, pSolo, pRatio, pGateRel, pCount };
+             pDynIn, pThr, pAtk, pRel, pMakeup, pGateThr, pGateRange, pCut, pSolo, pRatio, pGateRel, pCompIn, pGateIn, pSum, pCount };
+
+    static std::atomic<int>& soloCount() { static std::atomic<int> c { 0 }; return c; }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Dark4kAudioProcessor)
 };

@@ -83,8 +83,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
     sw ("eqin", "EQ In", true);
     sw ("eqblack", "EQ Black", false);
     sw ("filtin", "Filters In", true);
-    hz ("hpf", "High Pass", 16.0f, 350.0f, 16.0f);
-    hz ("lpf", "Low Pass", 3000.0f, 22000.0f, 22000.0f);
+    hzs ("hpf", "High Pass", { 16, 20, 70, 120, 200, 300, 350 }, 16.0f);
+    hzs ("lpf", "Low Pass", { 3000, 3500, 4000, 5000, 8000, 12000, 22000 }, 22000.0f);
 
     db ("hfg", "HF Gain", -15.0f, 15.0f, 0.0f);
     hzs ("hff", "HF Freq", { 1500, 2000, 5000, 8000, 10000, 14000, 16000 }, 8000.0f);
@@ -100,6 +100,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
     sw ("lfbell", "LF Bell", false);
 
     sw ("dynin", "Dyn In", true);
+    sw ("compin", "Comp In", true);
+    sw ("gatein", "Gate In", true);
+    l.add (std::make_unique<F> (juce::ParameterID { "sum", 1 }, "Summing", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, Attr().withLabel ("%")));
 
     // Threshold estilo SSL: la perilla va de +10 dB (izquierda) a -20 dB (derecha), con rango extendido a -30
     juce::NormalisableRange<float> thr (
@@ -138,11 +141,16 @@ Dark4kAudioProcessor::Dark4kAudioProcessor()
 {
     const char* ids[pCount] = { "intrim", "phase", "level", "bypass", "eqin", "eqblack", "filtin", "hpf", "lpf",
                                 "hfg", "hff", "hfbell", "hmfg", "hmff", "hmfq", "lmfg", "lmff", "lmfq", "lfg", "lff", "lfbell",
-                                "dynin", "threshold", "attack", "release", "makeup", "gatethr", "gaterange", "cut", "solo", "ratio", "gaterel" };
+                                "dynin", "threshold", "attack", "release", "makeup", "gatethr", "gaterange", "cut", "solo", "ratio", "gaterel", "compin", "gatein", "sum" };
     for (int i = 0; i < pCount; ++i) prm[i] = apvts.getRawParameterValue (ids[i]);
 
     // Cada instancia nueva nace como un canal distinto de la consola
     setChannel (1 + juce::Random::getSystemRandom().nextInt (64));
+}
+
+Dark4kAudioProcessor::~Dark4kAudioProcessor()
+{
+    if (soloRegistered) soloCount().fetch_sub (1);
 }
 
 void Dark4kAudioProcessor::setChannel (int ch)
@@ -164,6 +172,11 @@ void Dark4kAudioProcessor::setChannel (int ch)
     var.trimDb = u (0.12f);
     var.lrGain = u (0.004f);
     var.outDb = u (0.1f);
+    // Summing: cada canal con su propio caracter (drive, asimetria, graves, crosstalk)
+    var.sumDrive = u (0.35f);
+    var.sumBias = u (1.0f);
+    var.sumLow = u (0.5f);
+    var.sumXt = u (0.6f);
     varDirty.store (true);
 }
 
@@ -212,6 +225,11 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int)
     gateRangeDb.reset (sr, ramp);  gateRangeDb.setCurrentAndTargetValue (prm[pGateRange]->load());
     eqMix.reset (sr, 0.01);        eqMix.setCurrentAndTargetValue (prm[pEqIn]->load() > 0.5f ? 1.0f : 0.0f);
     dynMix.reset (sr, 0.01);       dynMix.setCurrentAndTargetValue (prm[pDynIn]->load() > 0.5f ? 1.0f : 0.0f);
+    compMix.reset (sr, 0.01);      compMix.setCurrentAndTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
+    sumAmt.reset (sr, 0.05);       sumAmt.setCurrentAndTargetValue (prm[pSum]->load() * 0.01f);
+    soloMute.reset (sr, 0.02);     soloMute.setCurrentAndTargetValue (1.0f);
+    sumLow[0] = sumLow[1] = 0.0f;
+    sumLowCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 110.0f / (float) sr);
     varDirty.store (true);
 }
 
@@ -273,19 +291,29 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float attackCoeff = 1.0f - std::exp (-1.0f / (0.001f * kAttackMs[atkIdx] * v.atk * (float) sampleRate));
     const bool filtersOn = prm[pFiltIn]->load() > 0.5f;
     const bool black = true; // solo EQ Black
-    const bool soloDelta = prm[pSolo]->load() > 0.5f;
+    const bool soloOn = prm[pSolo]->load() > 0.5f;
+    if (soloOn != soloRegistered)
+    {
+        soloRegistered = soloOn;
+        if (soloOn) soloCount().fetch_add (1); else soloCount().fetch_sub (1);
+    }
+    // solo en sitio: si hay un solo activo y este canal no lo tiene, se silencia
+    soloMute.setTargetValue ((soloCount().load() > 0 && ! soloOn) ? 0.0f : 1.0f);
+    const bool gateOn = prm[pGateIn]->load() > 0.5f;
     const float phaseSign = prm[pPhase]->load() > 0.5f ? -1.0f : 1.0f;
 
     inGain.setTargetValue (juce::Decibels::decibelsToGain (prm[pInTrim]->load() + v.trimDb));
     const float lvl = prm[pLevel]->load();
     outGain.setTargetValue ((lvl <= -79.5f || prm[pCut]->load() > 0.5f) ? 0.0f : juce::Decibels::decibelsToGain (lvl + v.outDb));
-    thresholdDb.setTargetValue (prm[pThr]->load() + v.thrDb);
+    thresholdDb.setTargetValue (prm[pThr]->load() + v.thrDb - kThrOffsetDb);
     makeupGain.setTargetValue (juce::Decibels::decibelsToGain (prm[pMakeup]->load() + v.makeupDb));
     wetMix.setTargetValue (prm[pBypass]->load() > 0.5f ? 0.0f : 1.0f);
     gateThrDb.setTargetValue (prm[pGateThr]->load());
     gateRangeDb.setTargetValue (prm[pGateRange]->load());
     eqMix.setTargetValue (prm[pEqIn]->load() > 0.5f ? 1.0f : 0.0f);
     dynMix.setTargetValue (prm[pDynIn]->load() > 0.5f ? 1.0f : 0.0f);
+    compMix.setTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
+    sumAmt.setTargetValue (prm[pSum]->load() * 0.01f);
 
     const float slope = 1.0f - 1.0f / juce::jmax (1.0f, prm[pRatio]->load());
     const float gateAtk = 1.0f - std::exp (-1.0f / (0.0004f * (float) sampleRate));
@@ -307,6 +335,9 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float gRng = gateRangeDb.getNextValue();
         const float eqM = eqMix.getNextValue();
         const float dynM = dynMix.getNextValue();
+        const float cM = compMix.getNextValue();
+        const float sAmt = sumAmt.getNextValue();
+        const float sMute = soloMute.getNextValue();
 
         float dry[2] { 0, 0 }, w[2] { 0, 0 };
         for (int ch = 0; ch < numCh; ++ch)
@@ -352,12 +383,12 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             float pk = 0.0f;
             for (int ch = 0; ch < numCh; ++ch) pk = juce::jmax (pk, std::abs (dyn[ch]));
             gateLevel = juce::jmax (pk, gateLevel * lvlDecay);
-            if (gRng > 0.05f)
+            if (gRng > 0.05f && (gateOn || std::abs (gateGainDb) > 0.01f))
             {
                 const float lvDb = juce::Decibels::gainToDecibels (gateLevel, -120.0f);
                 const bool open = lvDb > gThr;
                 if (open) gateHold = holdSamples; else if (gateHold > 0.0f) gateHold -= 1.0f;
-                const float target = (open || gateHold > 0.0f) ? 0.0f : -gRng;
+                const float target = (! gateOn || open || gateHold > 0.0f) ? 0.0f : -gRng;
                 gateGainDb += (target > gateGainDb ? gateAtk : gateRel) * (target - gateGainDb);
                 const float gg = juce::Decibels::decibelsToGain (gateGainDb);
                 for (int ch = 0; ch < numCh; ++ch) dyn[ch] *= gg;
@@ -376,7 +407,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             envFast += (targetGr > envFast ? attackCoeff : relCoeff) * (targetGr - envFast);
             envSlow = envFast;
             gr = envFast;
-            peakGr = juce::jmax (peakGr, gr);
+            peakGr = juce::jmax (peakGr, gr * cM);
 
             // Saturación del Dark VCA. "Dinámica": el drive sube un poco con la compresión (el VCA
             // trabajando = más color), y cada canal tiene su propia asimetría/tolerancia.
@@ -413,15 +444,41 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 side += kDepth * (0.45f * (side - sideHi) - 0.6f * sideLo);
                 wet[0] = mid + side; wet[1] = mid - side;
             }
-            for (int ch = 0; ch < numCh; ++ch) w[ch] = w[ch] + dynM * (wet[ch] - w[ch]);
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                const float out = dyn[ch] + cM * (wet[ch] - dyn[ch]);   // COMP fuera = solo la puerta
+                w[ch] = w[ch] + dynM * (out - w[ch]);
+            }
+        }
+
+        // ---- Summing de canal (estilo NLS / mixer): saturacion + graves + crosstalk, distintos por canal ----
+        if (sAmt > 0.0005f)
+        {
+            float y[2] { w[0], w[1] };
+            const float k = 1.2f * sAmt * (1.0f + v.sumDrive);
+            const float b = 0.05f * sAmt * v.sumBias;
+            const float tb = std::tanh (b);
+            const float bump = 0.10f * sAmt * (1.0f + v.sumLow);
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                sumLow[ch] += sumLowCoeff * (w[ch] - sumLow[ch]);
+                const float s = w[ch] + bump * sumLow[ch];
+                y[ch] = (std::tanh (k * s + b) - tb) / (k * (1.0f - tb * tb));
+            }
+            if (numCh == 2)
+            {
+                const float xt = 0.015f * sAmt * (1.0f + v.sumXt);
+                const float a = y[0], c = y[1];
+                y[0] = a + xt * c; y[1] = c + xt * a;
+            }
+            for (int ch = 0; ch < numCh; ++ch) w[ch] = y[ch];
         }
 
         for (int ch = 0; ch < numCh; ++ch)
         {
-            const float o = w[ch] * og;
+            const float o = w[ch] * og * sMute;
             outPk[ch] = juce::jmax (outPk[ch], std::abs (o));
-            const float mixed = dry[ch] + m * (o - dry[ch]);
-            data[ch][i] = soloDelta ? (o - dry[ch]) * m : mixed;   // SOLO = escuchar solo lo que agrega el strip
+            data[ch][i] = dry[ch] + m * (o - dry[ch]);
         }
     }
 
