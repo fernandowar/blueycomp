@@ -50,6 +50,8 @@ public:
 
     // Número de canal (1..64): define las tolerancias de este "canal de consola"
     int getChannel() const { return channel.load(); }
+    // factor (aprox. 0.75..1.25) que el EQ dinamico aplica hoy a la ganancia de cada banda: HF, HMF, LMF, LF
+    std::atomic<float> dynScale[4] { 1.0f, 1.0f, 1.0f, 1.0f };
     void rerollChannel();
 
     static constexpr float kAttackMs[3] = { 1.0f, 10.0f, 30.0f };   // rapido / medio / lento
@@ -79,6 +81,10 @@ private:
 
     // Filtros y EQ
     d4k::Biquad hpf1, hpf2, lpf, hf, hmf, lmf, lf;
+    // EQ dinamico (sutil): cada banda mide su nivel y mueve un poco su ganancia, como en un equipo analogico
+    d4k::Biquad dynBp[4];
+    float dynEnv[4] {}, dynAtkCoeff = 0.01f, dynRelCoeff = 0.0005f;
+    static constexpr float kDynAmount = 0.25f;   // maximo 25 % de cambio sobre la ganancia puesta
     bool hpfOn = false, lpfOn = false, hfOn = false, hmfOn = false, lmfOn = false, lfOn = false;
 
     // Dinámica

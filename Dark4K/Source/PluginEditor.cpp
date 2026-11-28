@@ -174,40 +174,55 @@ void D4kLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int widt
     const float top = (float) y + (float) faderThumbHalf, bottom = (float) (y + height - faderThumbHalf);
 
     // ranura
-    const juce::Rectangle<float> slot (cx - 3.0f, top - 8.0f, 6.0f, bottom - top + 16.0f);
+    const juce::Rectangle<float> slot (cx - 3.4f, top - 8.0f, 6.8f, bottom - top + 16.0f);
     g.setColour (juce::Colour (0xff050506));
     g.fillRoundedRectangle (slot.expanded (2.0f, 1.0f), 3.5f);
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff000000), slot.getX(), 0.0f, juce::Colour (0xff2a2c31), slot.getRight(), 0.0f, false));
     g.fillRoundedRectangle (slot, 3.0f);
 
-    // tapa moderna: aluminio grafito con aro plateado, estrias y linea blanca (mismo lenguaje que las perillas)
-    const float w = 40.0f, hh = (float) faderThumbHalf;
-    const juce::Rectangle<float> capR (cx - w * 0.5f, sliderPos - hh, w, hh * 2.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.65f), 9, { 0, 6 }).drawForRectangle (g, capR.toNearestInt());
-    g.setColour (juce::Colour (0xff0b0c0e));
-    g.fillRoundedRectangle (capR.expanded (1.0f), 5.0f);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff80838a), 0.0f, capR.getY(), juce::Colour (0xff1b1c20), 0.0f, capR.getBottom(), false));
-    g.fillRoundedRectangle (capR, 4.5f);
-    const auto face = capR.reduced (2.5f);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4d54), 0.0f, face.getY(), juce::Colour (0xff22242a), 0.0f, face.getBottom(), false));
-    g.fillRoundedRectangle (face, 3.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.10f));
-    g.fillRoundedRectangle (face.withHeight (face.getHeight() * 0.42f), 3.0f);
-    for (int i = 0; i < 4; ++i)
+    // tapa copiada de la referencia (Waves SSL): bloque blanco rectangular, 45:91 de proporcion, con estrias suaves,
+    // una linea negra fina al centro y un labio gris inferior
+    const float hh = (float) faderThumbHalf;                 // media altura (72 px de alto)
+    const float cw = 36.0f, ch = hh * 2.0f;
+    const juce::Rectangle<float> capR (cx - cw * 0.5f, sliderPos - hh, cw, ch);
+    juce::Path rr; rr.addRoundedRectangle (capR, 4.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.42f), 10, { 0, 4 }).drawForPath (g, rr);
     {
-        const float off = 4.0f + 3.2f * (float) i;
-        for (float yy : { face.getY() + off, face.getBottom() - off })
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (rr);
+        const float y0 = capR.getY();
+        auto Y = [&] (float f) { return y0 + ch * f; };
+        // cuerpo blanco
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffffff), 0.0f, Y (0.0f), juce::Colour (0xffe6e7e9), 0.0f, Y (0.19f), false));
+        g.fillRect (capR.getX(), Y (0.0f), cw, Y (0.19f) - Y (0.0f));
+        static const float cuts[] = { 0.19f, 0.285f, 0.375f, 0.505f, 0.588f, 0.67f, 0.76f, 0.888f };
+        for (int i = 0; i < 7; ++i)
         {
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
-            g.drawLine (face.getX() + 4.0f, yy, face.getRight() - 4.0f, yy, 1.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.12f));
-            g.drawLine (face.getX() + 4.0f, yy + 1.0f, face.getRight() - 4.0f, yy + 1.0f, 1.0f);
+            const float ya = Y (cuts[i]), yb = (i == 6 ? Y (cuts[7]) : Y (cuts[i + 1]));
+            const bool center = (i == 2);
+            const float yTop = ya + 1.6f, yBot = center ? Y (0.488f) : yb;
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffdfdfd), 0.0f, yTop, juce::Colour (0xffeaebed), 0.0f, yBot, false));
+            g.fillRect (capR.getX(), yTop, cw, yBot - yTop);
         }
+        // surcos: linea gris suave + brillo
+        for (float f : { 0.19f, 0.285f, 0.375f, 0.588f, 0.67f, 0.76f })
+        {
+            g.setColour (juce::Colour (0xffb4b6ba).withAlpha (0.95f)); g.fillRect (capR.getX(), Y (f), cw, 1.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.9f));        g.fillRect (capR.getX(), Y (f) + 1.5f, cw, 1.0f);
+        }
+        // linea negra central
+        g.setColour (juce::Colour (0xff0d0d0f)); g.fillRect (capR.getX(), Y (0.488f), cw, 2.0f);
+        g.setColour (juce::Colour (0xff9a9ca0)); g.fillRect (capR.getX(), Y (0.488f) + 2.0f, cw, 1.0f);
+        // labio inferior gris
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffadaeb1), 0.0f, Y (0.888f), juce::Colour (0xff8d8e91), 0.0f, capR.getBottom(), false));
+        g.fillRect (capR.getX(), Y (0.888f), cw, capR.getBottom() - Y (0.888f));
+        g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillRect (capR.getX(), Y (0.888f), cw, 1.0f);
+        // bordes laterales suaves
+        g.setColour (juce::Colour (0xff9fa1a5).withAlpha (0.6f));
+        g.fillRect (capR.getX(), y0, 1.0f, ch); g.fillRect (capR.getRight() - 1.0f, y0, 1.0f, ch);
     }
-    g.setColour (juce::Colours::white.withAlpha (0.20f));
-    g.fillRect (face.getX() + 2.0f, capR.getCentreY() - 2.6f, face.getWidth() - 4.0f, 5.2f);
-    g.setColour (juce::Colour (0xfff4f4f6));
-    g.fillRoundedRectangle (face.getX() + 3.0f, capR.getCentreY() - 1.3f, face.getWidth() - 6.0f, 2.6f, 1.0f);
+    g.setColour (juce::Colour (0xff8d8f93).withAlpha (0.7f));
+    g.strokePath (rr, juce::PathStrokeType (0.8f));
 }
 
 //==============================================================================
@@ -305,8 +320,8 @@ void D4kButton::paintButton (juce::Graphics& g, bool over, bool down)
 
     if ((bool) getProperties().getWithDefault ("ref", false))
     {
-        g.setColour (on ? juce::Colour (0xff4a2208) : juce::Colour (0xff4b4e55));
-        g.setFont (headFont (lens.getHeight() > 24.0f ? 14.0f : 11.0f).withHorizontalScale (0.88f));
+        g.setColour (on ? juce::Colour (0xff4a2208) : juce::Colour (0xff35373c));
+        g.setFont (headFont (lens.getHeight() > 24.0f ? 14.5f : 13.5f).withHorizontalScale (0.9f));
         g.drawText (getButtonText(), lens, juce::Justification::centred, false);
         return;
     }
@@ -390,13 +405,13 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     addToggle ("solo", "SOLO", none, true).getProperties().set ("ref", true);
     addToggle ("cut", "CUT", none, true).getProperties().set ("ref", true);
     addToggle ("phase", juce::String::fromUTF8 ("\xc3\x98"), none, true);
-    addToggle ("filtin", "IN", none, true);
-    addToggle ("eqin", "IN", none, true);
-    addToggle ("hfbell", "BELL", none, true);
-    addToggle ("lfbell", "BELL", none, true);
-    addToggle ("dynin", "IN", none, true);
-    addToggle ("compin", "COMP", none, true);
-    addToggle ("gatein", "GATE", none, true);
+    addToggle ("filtin", "IN", none, true).getProperties().set ("ref", true);
+    addToggle ("eqin", "IN", none, true).getProperties().set ("ref", true);
+    addToggle ("hfbell", "BELL", none, true).getProperties().set ("ref", true);
+    addToggle ("lfbell", "BELL", none, true).getProperties().set ("ref", true);
+    addToggle ("dynin", "IN", none, true).getProperties().set ("ref", true);
+    addToggle ("compin", "COMP", none, true).getProperties().set ("ref", true);
+    addToggle ("gatein", "GATE", none, true).getProperties().set ("ref", true);
 
     attackBtn.setClickingTogglesState (false);
     attackBtn.setName ("attack");
@@ -500,6 +515,81 @@ void Dark4kAudioProcessorEditor::buildTexture()
     brushed ({ 0, barY, kW, kH - barY }, juce::Colour (0xff1e2026), juce::Colour (0xff121419), 0.05f, false);
     g.setColour (juce::Colour (0xff07080a)); g.fillRect (0, barY - 2, kW, 3);
     g.setColour (juce::Colours::white.withAlpha (0.10f)); g.fillRect (0, barY + 1, kW, 1);
+    // ---- patina analogica: manchas, rayones, picaduras, roce en bordes ----
+    auto wear = [&] (juce::Rectangle<int> r, bool light, float amt, float dots)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (r);
+        const auto rf = r.toFloat();
+        const float area = (float) (r.getWidth() * r.getHeight());
+        // luz desde arriba / caida abajo
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (light ? 0.12f : 0.07f), 0.0f, rf.getY(),
+                                                 juce::Colours::transparentWhite, 0.0f, rf.getY() + 150.0f, false));
+        g.fillRect (r);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::transparentBlack, 0.0f, rf.getBottom() - 180.0f,
+                                                 juce::Colours::black.withAlpha (light ? 0.14f : 0.26f), 0.0f, rf.getBottom(), false));
+        g.fillRect (r);
+        // manchas grandes y suaves (oxido/grasa/tono desigual)
+        const juce::Colour tintsDark[] = { juce::Colour (0xff5d7396), juce::Colour (0xffb9874a), juce::Colour (0xff000000), juce::Colour (0xff000000) };
+        const juce::Colour tintsLight[] = { juce::Colour (0xff8a6a3a), juce::Colour (0xff000000), juce::Colour (0xff4a5a70) };
+        for (int i = 0; i < (int) (area / 11000.0f * amt) + 2; ++i)
+        {
+            const float cx = rf.getX() + rng.nextFloat() * rf.getWidth(), cy = rf.getY() + rng.nextFloat() * rf.getHeight();
+            const float rad = 35.0f + rng.nextFloat() * 110.0f;
+            const auto col = light ? tintsLight[rng.nextInt (3)] : tintsDark[rng.nextInt (4)];
+            g.setGradientFill (juce::ColourGradient (col.withAlpha (0.025f + rng.nextFloat() * 0.05f * amt), cx, cy,
+                                                     col.withAlpha (0.0f), cx + rad, cy, true));
+            g.fillEllipse (cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
+        }
+        // roce / huellas: ovalos tenues
+        for (int i = 0; i < (int) (area / 30000.0f * amt) + 1; ++i)
+        {
+            const float cx = rf.getX() + rng.nextFloat() * rf.getWidth(), cy = rf.getY() + rng.nextFloat() * rf.getHeight();
+            const float w = 14.0f + rng.nextFloat() * 22.0f, h = w * (1.2f + rng.nextFloat() * 0.6f);
+            g.setColour ((light ? juce::Colours::black : juce::Colours::white).withAlpha (0.018f + rng.nextFloat() * 0.02f));
+            g.fillEllipse (cx - w * 0.5f, cy - h * 0.5f, w, h);
+        }
+        // rayones finos
+        for (int i = 0; i < (int) (area / 2600.0f * amt); ++i)
+        {
+            const float x = rf.getX() + rng.nextFloat() * rf.getWidth(), y = rf.getY() + rng.nextFloat() * rf.getHeight();
+            const float len = 6.0f + rng.nextFloat() * rng.nextFloat() * 70.0f;
+            const float ang = (rng.nextFloat() - 0.5f) * 2.4f + (rng.nextBool() ? 0.0f : 1.2f);
+            const float x2 = x + std::cos (ang) * len, y2 = y + std::sin (ang) * len;
+            const float a = 0.05f + rng.nextFloat() * 0.13f;
+            g.setColour (juce::Colours::black.withAlpha (light ? a * 0.5f : a * 1.4f));
+            g.drawLine (x, y + 1.0f, x2, y2 + 1.0f, 1.0f);
+            g.setColour ((light ? juce::Colours::white : juce::Colour (0xffc9ccd4)).withAlpha (a));
+            g.drawLine (x, y, x2, y2, 0.8f);
+        }
+        // picaduras y polvo
+        for (int i = 0; i < (int) (area / 220.0f * dots); ++i)
+        {
+            const float x = rf.getX() + rng.nextFloat() * rf.getWidth(), y = rf.getY() + rng.nextFloat() * rf.getHeight();
+            const float sz = 0.8f + rng.nextFloat() * 1.3f;
+            g.setColour ((rng.nextInt (3) == 0 ? juce::Colours::white : juce::Colours::black).withAlpha (0.05f + rng.nextFloat() * 0.14f));
+            g.fillEllipse (x, y, sz, sz);
+        }
+        // bordes desgastados (pintura gastada junto a los cortes)
+        for (int i = 0; i < (int) ((rf.getHeight() + rf.getWidth()) / 3.0f * amt); ++i)
+        {
+            const bool vert = rng.nextBool();
+            const float t = rng.nextFloat();
+            const float d = rng.nextFloat() * rng.nextFloat() * 5.0f;
+            const float x = vert ? (rng.nextBool() ? rf.getX() + d : rf.getRight() - d) : rf.getX() + t * rf.getWidth();
+            const float y = vert ? rf.getY() + t * rf.getHeight() : (rng.nextBool() ? rf.getY() + d : rf.getBottom() - d);
+            g.setColour (juce::Colour (light ? 0xff6a6d73 : 0xff9ba0ab).withAlpha (0.10f + rng.nextFloat() * 0.18f));
+            g.fillEllipse (x, y, 1.0f + rng.nextFloat() * 1.6f, 1.0f + rng.nextFloat() * 1.6f);
+        }
+    };
+    wear ({ 0, 0, leftW - 3, barY - 2 }, false, 1.0f, 0.3f);
+    wear ({ rightX + 3, 0, kW - rightX - 3, barY - 2 }, false, 1.0f, 0.3f);
+    wear ({ meterInX + 3, 0, cX - meterInX - 6, barY - 2 }, false, 0.7f, 0.2f);
+    wear ({ cR + 3, 0, rightX - cR - 6, barY - 2 }, false, 0.7f, 0.2f);
+    wear ({ cX + 3, 0, cR - cX - 6, darkH - 4 }, false, 0.9f, 0.25f);
+    wear ({ cX + 3, darkH + 2, cR - cX - 6, barY - darkH - 4 }, true, 1.0f, 0.0f);
+    wear ({ 0, barY + 2, kW, kH - barY - 2 }, false, 0.8f, 0.2f);
+
     g.setColour (juce::Colours::white.withAlpha (0.10f));
     g.drawRect (0, 0, kW, kH, 1);
 }
@@ -566,7 +656,7 @@ void Dark4kAudioProcessorEditor::resized()
     btn ("phase", 504, 94, 56, 36);
     btn ("solo", 400, 284, 68, 62);
     btn ("cut", 492, 284, 68, 62);
-    fader.setBounds (cX + 80, 372, 80, 430);
+    fader.setBounds (cX + 80, 350, 80, 460);
     inMeterBox  = { 262.0f, 100.0f, 90.0f, 774.0f };
     outMeterBox = { 609.0f, 100.0f, 90.0f, 774.0f };
 
@@ -763,8 +853,8 @@ void Dark4kAudioProcessorEditor::drawFaderScale (juce::Graphics& g)
     {
         const float y = bottom - (float) fader.valueToProportionOfLength (v) * (bottom - top);
         g.setColour (juce::Colour (0xff6b6e75));
-        g.drawLine (cx - 31.0f, y, cx - 26.0f, y, 1.0f);
-        g.drawLine (cx + 26.0f, y, cx + 31.0f, y, 1.0f);
+        g.fillEllipse (cx - 31.0f, y - 1.3f, 2.6f, 2.6f);
+        g.fillEllipse (cx + 28.4f, y - 1.3f, 2.6f, 2.6f);
     }
     g.setFont (headFont (17.0f));
     for (auto t : { T { 12, "12" }, T { 6, "6" }, T { 0, "0" }, T { -5, "5" }, T { -10, "10" }, T { -20, "20" }, T { -30, "30" },
@@ -789,16 +879,9 @@ void Dark4kAudioProcessorEditor::drawEqScreen (juce::Graphics& g, juce::Rectangl
     auto v = [this] (const char* id) { return processor.apvts.getRawParameterValue (id)->load(); };
     const double sr = 48000.0;
     d4k::EqVoicing vo; vo.black = true;
-    d4k::Biquad hf, hmf, lmf, lf, hp, lp;
     const bool eqOn = v ("eqin") > 0.5f, fOn = v ("filtin") > 0.5f;
-    const float gHf = v ("hfg"), gHm = v ("hmfg"), gLm = v ("lmfg"), gLf = v ("lfg");
-    if (v ("hfbell") > 0.5f) hf.peak (sr, v ("hff"), vo.bellGain (gHf), vo.bellQFixed());
-    else                      hf.highShelf (sr, vo.hfShelfFreq (v ("hff")), vo.shelfGain (gHf), vo.shelfQHf());
-    hmf.peak (sr, vo.hmfFreq (v ("hmff")), vo.midGain (gHm, v ("hmfq")), vo.bellQ (v ("hmfq")));
-    lmf.peak (sr, vo.lmfFreq (v ("lmff")), vo.midGain (gLm, v ("lmfq")), vo.bellQ (v ("lmfq"), true));
-    if (v ("lfbell") > 0.5f) lf.peak (sr, v ("lff"), vo.bellGain (gLf), vo.bellQFixed());
-    else                      lf.lowShelf (sr, vo.lfShelfFreq (v ("lff")), vo.shelfGain (gLf), vo.shelfQLf());
     const bool hpOn = v ("hpf") > 16.5f, lpOn = v ("lpf") < 21900.0f;
+    d4k::Biquad hp, lp;
     if (hpOn) hp.highPass2 (sr, v ("hpf"), 0.707);
     if (lpOn) lp.lowPass2 (sr, v ("lpf"), 0.707);
 
@@ -814,19 +897,36 @@ void Dark4kAudioProcessorEditor::drawEqScreen (juce::Graphics& g, juce::Rectangl
     g.setColour (juce::Colour (0xff2c6a48));
     g.drawHorizontalLine ((int) inner.getCentreY(), inner.getX(), inner.getRight());
 
-    juce::Path p;
-    for (int i = 0; i <= 160; ++i)
+    // curva con las ganancias de la perilla (fantasma) y curva viva con el EQ dinamico
+    auto makeCurve = [&] (const float* sc)
     {
-        const double f = 20.0 * std::pow (1000.0, (double) i / 160.0);
-        double db = 0.0;
-        if (eqOn) db += hf.magDb (f, sr) + hmf.magDb (f, sr) + lmf.magDb (f, sr) + lf.magDb (f, sr);
-        if (fOn)  { if (hpOn) db += hp.magDb (f, sr); if (lpOn) db += lp.magDb (f, sr); }
-        const float y = inner.getCentreY() - (float) juce::jlimit (-20.0, 20.0, db) / 20.0f * inner.getHeight() * 0.5f;
-        const float x = inner.getX() + (float) i / 160.0f * inner.getWidth();
-        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-    }
+        d4k::Biquad hf, hmf, lmf, lf;
+        const float gHf = v ("hfg") * sc[0], gHm = v ("hmfg") * sc[1], gLm = v ("lmfg") * sc[2], gLf = v ("lfg") * sc[3];
+        if (v ("hfbell") > 0.5f) hf.peak (sr, v ("hff"), vo.bellGain (gHf), vo.bellQFixed());
+        else                      hf.highShelf (sr, vo.hfShelfFreq (v ("hff")), vo.shelfGain (gHf), vo.shelfQHf());
+        hmf.peak (sr, vo.hmfFreq (v ("hmff")), vo.midGain (gHm, v ("hmfq")), vo.bellQ (v ("hmfq")));
+        lmf.peak (sr, vo.lmfFreq (v ("lmff")), vo.midGain (gLm, v ("lmfq")), vo.bellQ (v ("lmfq"), true));
+        if (v ("lfbell") > 0.5f) lf.peak (sr, v ("lff"), vo.bellGain (gLf), vo.bellQFixed());
+        else                      lf.lowShelf (sr, vo.lfShelfFreq (v ("lff")), vo.shelfGain (gLf), vo.shelfQLf());
+        juce::Path p;
+        for (int i = 0; i <= 160; ++i)
+        {
+            const double f = 20.0 * std::pow (1000.0, (double) i / 160.0);
+            double db = 0.0;
+            if (eqOn) db += hf.magDb (f, sr) + hmf.magDb (f, sr) + lmf.magDb (f, sr) + lf.magDb (f, sr);
+            if (fOn)  { if (hpOn) db += hp.magDb (f, sr); if (lpOn) db += lp.magDb (f, sr); }
+            const float y = inner.getCentreY() - (float) juce::jlimit (-20.0, 20.0, db) / 20.0f * inner.getHeight() * 0.5f;
+            const float x = inner.getX() + (float) i / 160.0f * inner.getWidth();
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        return p;
+    };
+    const float one[4] { 1.0f, 1.0f, 1.0f, 1.0f };
+    const float live[4] { processor.dynScale[0].load(), processor.dynScale[1].load(), processor.dynScale[2].load(), processor.dynScale[3].load() };
+    g.setColour (juce::Colour (0xff5be08a).withAlpha (0.28f));
+    g.strokePath (makeCurve (one), juce::PathStrokeType (1.2f, juce::PathStrokeType::curved));
     g.setColour (juce::Colour (0xff5be08a));
-    g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
+    g.strokePath (makeCurve (live), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
 }
 
 void Dark4kAudioProcessorEditor::paint (juce::Graphics& g)
@@ -966,7 +1066,7 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.setColour (juce::Colour (0xff4fe08a));
     g.setFont (numberFont (20.0f));
     const double lv = fader.getValue();
-    g.drawText (lv <= -79.5 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e dB")) : juce::String (lv, 1) + " dB", rd, juce::Justification::centred, false);
+    g.drawText (lv <= -79.5 ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e dB")) : juce::String ((int) std::lround (lv)) + " dB", rd, juce::Justification::centred, false);
 
     // ---- Barra inferior ----
     g.setColour (juce::Colour (0xff8a8e97));
@@ -974,6 +1074,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.1", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v4.2", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

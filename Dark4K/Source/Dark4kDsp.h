@@ -60,6 +60,12 @@ struct Biquad
         set (A * ((A + 1) - (A - 1) * c + t), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - t),
              (A + 1) + (A - 1) * c + t, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - t);
     }
+    void bandPass (double sr, double f, double Q)
+    {
+        f = std::min (f, sr * 0.45);
+        const double w = 2 * kPi * f / sr, al = std::sin (w) / (2 * Q), c = std::cos (w);
+        set (al, 0.0, -al, 1 + al, -2 * c, 1 - al);
+    }
     void highPass2 (double sr, double f, double Q)
     {
         const double w = 2 * kPi * f / sr, al = std::sin (w) / (2 * Q), c = std::cos (w);

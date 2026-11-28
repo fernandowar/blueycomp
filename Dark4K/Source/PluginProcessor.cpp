@@ -16,7 +16,7 @@ namespace
             [] (float, float, float v) { return juce::jlimit (0.5f, 3.0f, std::round (v * 100.0f) / 100.0f); });
     }
     // Rango por tramos: las marcas del panel quedan equidistantes (como el SSL)
-    juce::NormalisableRange<float> stopRange (std::vector<float> s)
+    juce::NormalisableRange<float> stopRange (std::vector<float> s, float snapTo = 1.0f)
     {
         const int n = (int) s.size() - 1;
         const float lo = s.front(), hi = s.back();
@@ -24,7 +24,7 @@ namespace
             lo, hi,
             [s, n] (float, float, float pr) { pr = juce::jlimit (0.0f, 1.0f, pr) * (float) n; const int i = juce::jmin (n - 1, (int) pr); return s[(size_t) i] + (pr - (float) i) * (s[(size_t) i + 1] - s[(size_t) i]); },
             [s, n, lo, hi] (float, float, float v) { v = juce::jlimit (lo, hi, v); int i = 0; while (i < n - 1 && v > s[(size_t) i + 1]) ++i; return ((float) i + (v - s[(size_t) i]) / (s[(size_t) i + 1] - s[(size_t) i])) / (float) n; },
-            [lo, hi] (float, float, float v) { return juce::jlimit (lo, hi, std::round (v)); });
+            [lo, hi, snapTo] (float, float, float v) { return juce::jlimit (lo, hi, std::round (v / snapTo) * snapTo); });
     }
     // Rango logarítmico para frecuencias
     juce::NormalisableRange<float> logRange (float lo, float hi, float step = 0.0f)
@@ -83,7 +83,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
         };
         auto snap = [] (float, float, float v) { return std::round (v * 10.0f) / 10.0f; };
         juce::NormalisableRange<float> r (-80.0f, 12.0f, from01, to01, snap);
-        l.add (std::make_unique<F> (juce::ParameterID { "level", 1 }, "Fader", r, 0.0f, Attr().withLabel ("dB")));
+        l.add (std::make_unique<F> (juce::ParameterID { "level", 1 }, "Fader", r, 0.0f, Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int)
+        { return x <= -79.5f ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String ((int) std::lround (x)); })));
     }
     sw ("bypass", "Bypass", false);
     sw ("cut", "Cut", false);
@@ -122,7 +123,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
                                 Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
     l.add (std::make_unique<C> (juce::ParameterID { "attack", 1 }, "Attack",
                                 juce::StringArray { "1 ms (fast)", "10 ms (mid)", "30 ms (slow)" }, 2));
-    l.add (std::make_unique<F> (juce::ParameterID { "release", 1 }, "Release", logRange (0.1f, 1.2f), 0.1f,
+    l.add (std::make_unique<F> (juce::ParameterID { "release", 1 }, "Release", stopRange ({ 0.1f, 0.2f, 0.4f, 0.8f, 1.2f }, 0.01f), 0.1f,
                                 Attr().withLabel ("s").withStringFromValueFunction ([] (float x, int) { return juce::String (x, 2); })));
     {
         // Ratio SSL: 1, 2, 3, 5, 8, 20, inf (marcas equidistantes)
@@ -138,7 +139,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
     l.add (std::make_unique<F> (juce::ParameterID { "gatethr", 1 }, "Gate Threshold", juce::NormalisableRange<float> (-70.0f, 0.0f, 1.0f), -70.0f,
                                 Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return x <= -69.5f ? juce::String ("OFF") : juce::String ((int) std::lround (x)); })));
     db ("gaterange", "Gate Range", 0.0f, 40.0f, 0.0f);
-    l.add (std::make_unique<F> (juce::ParameterID { "gaterel", 1 }, "Gate Release", logRange (0.1f, 4.0f), 0.2f,
+    l.add (std::make_unique<F> (juce::ParameterID { "gaterel", 1 }, "Gate Release", stopRange ({ 0.1f, 0.2f, 0.4f, 1.0f, 2.0f, 4.0f }, 0.01f), 0.2f,
                                 Attr().withLabel ("s").withStringFromValueFunction ([] (float x, int) { return juce::String (x, 2); })));
     return l;
 }
@@ -210,6 +211,10 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     relSlowCoeff  = coeffFor (kRelSlowMs);
     atkSlowCoeff  = coeffFor (kAtkSlowMs);
     envFast = envSlow = 0.0f;
+    for (auto& x : dynEnv) x = 0.0f;
+    for (auto& b : dynBp) b.reset();
+    dynAtkCoeff = 1.0f - std::exp (-1.0f / (0.02f * (float) sr));
+    dynRelCoeff = 1.0f - std::exp (-1.0f / (0.20f * (float) sr));
     dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
     dcCoeff = 1.0f - juce::MathConstants<float>::twoPi * 15.0f / (float) sr;
 
@@ -263,10 +268,25 @@ void Dark4kAudioProcessor::updateFilters()
     lpfOn = prm[pLpf]->load() < 21900.0f;
     if (lpfOn) lpf.lowPass2 (sr, lpfHz, 0.707);
 
-    const float gHf = prm[pHfG]->load() + (prm[pHfG]->load() != 0.0f ? v.eqGain[0] : 0.0f);
-    const float gHm = prm[pHmfG]->load() + (prm[pHmfG]->load() != 0.0f ? v.eqGain[1] : 0.0f);
-    const float gLm = prm[pLmfG]->load() + (prm[pLmfG]->load() != 0.0f ? v.eqGain[2] : 0.0f);
-    float gLf = prm[pLfG]->load() + (prm[pLfG]->load() != 0.0f ? v.eqGain[3] : 0.0f);
+    // EQ dinamico: nivel de cada banda -> factor sobre la ganancia (sube la ganancia suave con poco nivel, la relaja con mucho)
+    float dsc[4];
+    const float gSet[4] = { prm[pHfG]->load(), prm[pHmfG]->load(), prm[pLmfG]->load(), prm[pLfG]->load() };
+    for (int b = 0; b < 4; ++b)
+    {
+        const float lvDb = juce::Decibels::gainToDecibels (dynEnv[b], -120.0f);
+        const float norm = juce::jlimit (0.0f, 1.0f, (lvDb + 38.0f) / 24.0f);
+        dsc[b] = gSet[b] > 0.0f ? 1.0f - kDynAmount * norm : 1.0f + kDynAmount * norm;   // boost se relaja / corte se profundiza
+        dynScale[b].store (dsc[b]);
+    }
+    const float gHf = prm[pHfG]->load() * dsc[0] + (prm[pHfG]->load() != 0.0f ? v.eqGain[0] : 0.0f);
+    const float gHm = prm[pHmfG]->load() * dsc[1] + (prm[pHmfG]->load() != 0.0f ? v.eqGain[1] : 0.0f);
+    const float gLm = prm[pLmfG]->load() * dsc[2] + (prm[pLmfG]->load() != 0.0f ? v.eqGain[2] : 0.0f);
+    float gLf = prm[pLfG]->load() * dsc[3] + (prm[pLfG]->load() != 0.0f ? v.eqGain[3] : 0.0f);
+    // detectores (pasa-banda en la frecuencia de cada banda)
+    dynBp[0].bandPass (sr, prm[pHfF]->load() * v.eqFreq[0], 0.7);
+    dynBp[1].bandPass (sr, d4k::EqVoicing::hmfFreq (prm[pHmfF]->load() * v.eqFreq[1]), 1.0);
+    dynBp[2].bandPass (sr, d4k::EqVoicing::lmfFreq (prm[pLmfF]->load() * v.eqFreq[2]), 1.0);
+    dynBp[3].bandPass (sr, prm[pLfF]->load() * v.eqFreq[3], 0.7);
 
     hfOn = std::abs (prm[pHfG]->load()) > 0.05f;
     hmfOn = std::abs (prm[pHmfG]->load()) > 0.05f;
@@ -390,6 +410,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     for (int i = 0; i < numSamples; ++i)
     {
+        if (i > 0 && (i & 63) == 0) updateFilters();   // el EQ dinamico se actualiza cada 64 muestras
         const float thr = thresholdDb.getNextValue();
         const float mk = makeupGain.getNextValue();
         const float ig = inGain.getNextValue();
@@ -411,6 +432,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
 
         // ---- Filtros y EQ ----
+        float preEq[2] { 0, 0 };
         for (int ch = 0; ch < numCh; ++ch)
         {
             float x = w[ch];
@@ -419,6 +441,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 if (hpfOn) x = hpf2.process (ch, hpf1.process (ch, x));
                 if (lpfOn) x = lpf.process (ch, x);
             }
+            preEq[ch] = x;
             if (eqM > 0.0f)
             {
                 float y = x;
@@ -435,6 +458,18 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 x = x + eqM * (y - x);
             }
             w[ch] = x;
+        }
+
+        // nivel por banda (detector del EQ dinamico)
+        {
+            const float mono = numCh > 1 ? 0.5f * (preEq[0] + preEq[1]) : preEq[0];
+            const bool on[4] = { hfOn, hmfOn, lmfOn, lfOn };
+            for (int b = 0; b < 4; ++b)
+                if (on[b])
+                {
+                    const float a = std::abs (dynBp[b].process (0, mono));
+                    dynEnv[b] += (a > dynEnv[b] ? dynAtkCoeff : dynRelCoeff) * (a - dynEnv[b]);
+                }
         }
 
         // ---- Dinámica: puerta básica + Dark VCA ----

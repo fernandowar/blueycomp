@@ -28,7 +28,7 @@ class D4kLookAndFeel : public juce::LookAndFeel_V4
 public:
     static constexpr float startAngle = juce::MathConstants<float>::pi * 1.25f;
     static constexpr float endAngle   = juce::MathConstants<float>::pi * 2.75f;
-    static constexpr int faderThumbHalf = 20;
+    static constexpr int faderThumbHalf = 36;
 
     static void paintKnob (juce::Graphics& g, juce::Point<float> centre, float radius, float proportion, juce::Colour cap);
 
