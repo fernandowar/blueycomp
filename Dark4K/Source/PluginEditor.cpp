@@ -291,10 +291,93 @@ Dark4kAudioProcessorEditor::Knob& Dark4kAudioProcessorEditor::addKnob (const juc
     s.setLookAndFeel (&laf);
     s.setPopupDisplayEnabled (true, true, this);
     addAndMakeVisible (s);
-    k->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, id, s);
+    k->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (target->apvts, id, s);
     s.setName (id);
     knobs.push_back (std::move (k));
     return *knobs.back();
+}
+
+void Dark4kAudioProcessorEditor::bindToggle (Toggle& t)
+{
+    auto* b = t.button.get();
+    const bool invert = t.invert;
+    t.att.reset();
+    t.att = std::make_unique<juce::ParameterAttachment> (*target->apvts.getParameter (t.id), [b, invert] (float v)
+    {
+        b->setToggleState (invert ? v < 0.5f : v > 0.5f, juce::dontSendNotification);
+    });
+    auto* att = t.att.get();
+    b->onClick = [b, att, invert] { att->setValueAsCompleteGesture ((b->getToggleState() != invert) ? 1.0f : 0.0f); };
+    att->sendInitialUpdate();
+}
+
+void Dark4kAudioProcessorEditor::bindAttack()
+{
+    attackAtt.reset();
+    attackAtt = std::make_unique<juce::ParameterAttachment> (*target->apvts.getParameter ("attack"), [this] (float v)
+    {
+        const int idx = juce::jlimit (0, 2, (int) std::lround (v));
+        static const char* names[3] = { "FAST", "MED", "SLOW" };
+        attackBtn.setButtonText (names[idx]);
+        attackBtn.repaint();
+    });
+    attackBtn.onClick = [this]
+    {
+        auto* pr = target->apvts.getParameter ("attack");
+        const int cur = juce::jlimit (0, 2, (int) std::lround (pr->convertFrom0to1 (pr->getValue())));
+        attackAtt->setValueAsCompleteGesture ((float) ((cur + 1) % 3));
+    };
+    attackAtt->sendInitialUpdate();
+}
+
+void Dark4kAudioProcessorEditor::setTarget (Dark4kAudioProcessor* t)
+{
+    if (t == nullptr || t == target) return;
+    target = t;
+    for (auto& k : knobs)
+        k->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (target->apvts, k->slider.getName(), k->slider);
+    for (auto& tg : toggles) bindToggle (*tg);
+    bindAttack();
+    faderAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (target->apvts, "level", fader);
+    lastChan = -1;
+    repaint();
+}
+
+void Dark4kAudioProcessorEditor::instanceRemoved (Dark4kAudioProcessor* gone)
+{
+    if (gone == target && gone != &processor)
+        setTarget (&processor);
+}
+
+void Dark4kAudioProcessorEditor::showChannelMenu()
+{
+    std::vector<Dark4kAudioProcessor*> list;
+    {
+        const juce::ScopedLock sl (Dark4kAudioProcessor::registryLock());
+        list = Dark4kAudioProcessor::registry();
+    }
+    std::sort (list.begin(), list.end(), [] (auto* a, auto* b) { return a->getChannel() < b->getChannel(); });
+    juce::PopupMenu m;
+    m.addSectionHeader ("Canales abiertos");
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        auto nm = list[i]->getTrackName();
+        auto label = juce::String (list[i]->getChannel()).paddedLeft ('0', 2) + "   " + (nm.isEmpty() ? juce::String ("(sin nombre)") : nm);
+        if (list[i] == &processor) label += "   [esta ventana]";
+        m.addItem (1 + (int) i, label, true, list[i] == target);
+    }
+    m.addSeparator();
+    m.addItem (1000, "Nuevo numero de canal al azar");
+    auto area = localAreaToGlobal (chDisplay.toNearestInt());
+    juce::Component::SafePointer<Dark4kAudioProcessorEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (area).withMinimumWidth (chDisplay.getWidth() * 0.8f),
+                     [safe, list] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        if (r == 1000) { safe->target->rerollChannel(); safe->repaint(); return; }
+        const size_t idx = (size_t) (r - 1);
+        if (idx < list.size() && Dark4kAudioProcessor::isAlive (list[idx])) safe->setTarget (list[idx]);
+    });
 }
 
 D4kButton& Dark4kAudioProcessorEditor::addToggle (const juce::String& id, const juce::String& text, juce::Colour led, bool glow, bool invert)
@@ -302,23 +385,17 @@ D4kButton& Dark4kAudioProcessorEditor::addToggle (const juce::String& id, const 
     auto t = std::make_unique<Toggle>();
     t->button = std::make_unique<D4kButton> (text, led, glow);
     auto* b = t->button.get();
-    auto* param = processor.apvts.getParameter (id);
-    t->att = std::make_unique<juce::ParameterAttachment> (*param, [b, invert] (float v)
-    {
-        b->setToggleState (invert ? v < 0.5f : v > 0.5f, juce::dontSendNotification);
-    });
-    auto* att = t->att.get();
-    b->onClick = [b, att, invert] { att->setValueAsCompleteGesture ((b->getToggleState() != invert) ? 1.0f : 0.0f); };
+    t->id = id; t->invert = invert;
     b->setName (id);
     addAndMakeVisible (*b);
-    att->sendInitialUpdate();
+    bindToggle (*t);
     toggles.push_back (std::move (t));
     return *b;
 }
 
 
 Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
-    : AudioProcessorEditor (&p), processor (p)
+    : AudioProcessorEditor (&p), processor (p), target (&p)
 {
     using M = std::vector<std::pair<double, juce::String>>;
     const M gainMarks { { -15, "-15" }, { -12, "12" }, { -9, "9" }, { -6, "6" }, { -3, "3" }, { 0, "0" },
@@ -363,22 +440,7 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     attackBtn.setName ("attack");
     attackBtn.getProperties().set ("ssl", true);
     addAndMakeVisible (attackBtn);
-    {
-        auto* param = processor.apvts.getParameter ("attack");
-        attackAtt = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
-        {
-            const int idx = juce::jlimit (0, 2, (int) std::lround (v));
-            static const char* names[3] = { "FAST", "MED", "SLOW" };
-            attackBtn.setButtonText (names[idx]);
-            attackBtn.repaint();
-        });
-        attackBtn.onClick = [this]
-        {
-            const int cur = juce::jlimit (0, 2, (int) std::lround (processor.apvts.getParameter ("attack")->convertFrom0to1 (processor.apvts.getParameter ("attack")->getValue())));
-            attackAtt->setValueAsCompleteGesture ((float) ((cur + 1) % 3));
-        };
-        attackAtt->sendInitialUpdate();
-    }
+    bindAttack();
 
     fader.setSliderStyle (juce::Slider::LinearVertical);
     fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -386,16 +448,27 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     fader.setLookAndFeel (&laf);
     fader.setPopupDisplayEnabled (true, true, this);
     addAndMakeVisible (fader);
-    faderAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, "level", fader);
+    faderAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (target->apvts, "level", fader);
 
     buildTexture();
     setSize (kW, kH);
     setScaleFactor (1.0f);   // aplica la escala base de la interfaz
     startTimerHz (30);
+    {
+        const juce::ScopedLock sl (Dark4kAudioProcessor::registryLock());
+        Dark4kAudioProcessor::listeners().push_back (this);
+    }
 }
 
 Dark4kAudioProcessorEditor::~Dark4kAudioProcessorEditor()
 {
+    {
+        const juce::ScopedLock sl (Dark4kAudioProcessor::registryLock());
+        auto& l = Dark4kAudioProcessor::listeners();
+        auto* self = static_cast<Dark4kAudioProcessor::InstanceListener*> (this);
+        l.erase (std::remove (l.begin(), l.end(), self), l.end());
+    }
+    setTarget (&processor);   // soltar las conexiones con otra instancia antes de destruir los controles
     for (auto& k : knobs) k->slider.setLookAndFeel (nullptr);
     fader.setLookAndFeel (nullptr);
 }
@@ -556,8 +629,7 @@ void Dark4kAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (chDisplay.contains (e.position))
     {
-        processor.rerollChannel();
-        repaint();
+        showChannelMenu();
     }
 }
 
@@ -623,6 +695,15 @@ void Dark4kAudioProcessorEditor::resized()
 
 void Dark4kAudioProcessorEditor::timerCallback()
 {
+    if (target != &processor && ! Dark4kAudioProcessor::isAlive (target)) setTarget (&processor);
+    {
+        const auto nm = target->getTrackName();
+        if (nm != lastName || target->getChannel() != lastChan)
+        {
+            lastName = nm; lastChan = target->getChannel();
+            repaint (chDisplay.expanded (4.0f).getSmallestIntegerContainer());
+        }
+    }
     auto upd = [] (float& shown, float& hold, int& age, float lin)
     {
         const float db = juce::Decibels::gainToDecibels (lin, -100.0f);
@@ -632,10 +713,10 @@ void Dark4kAudioProcessorEditor::timerCallback()
     };
     for (int ch = 0; ch < 2; ++ch)
     {
-        upd (inLvl[ch], inHold[ch], holdAge[ch], processor.inPeak[ch].exchange (0.0f));
-        upd (outLvl[ch], outHold[ch], holdAge[2 + ch], processor.outPeak[ch].exchange (0.0f));
+        upd (inLvl[ch], inHold[ch], holdAge[ch], target->inPeak[ch].exchange (0.0f));
+        upd (outLvl[ch], outHold[ch], holdAge[2 + ch], target->outPeak[ch].exchange (0.0f));
     }
-    const float gr = processor.gainReductionDb.load();
+    const float gr = target->gainReductionDb.load();
     grSmoothed += (gr > grSmoothed ? 0.5f : 0.12f) * (gr - grSmoothed);
 
     // repintado parcial: los knobs (costosos) solo se redibujan cuando se mueven
@@ -822,7 +903,7 @@ void Dark4kAudioProcessorEditor::drawEqScreen (juce::Graphics& g, juce::Rectangl
     g.setColour (juce::Colour (0xff2c4a3a));
     g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.4f);
 
-    auto v = [this] (const char* id) { return processor.apvts.getRawParameterValue (id)->load(); };
+    auto v = [this] (const char* id) { return target->apvts.getRawParameterValue (id)->load(); };
     const double sr = 48000.0;
     d4k::EqVoicing vo; vo.black = true;
     const bool eqOn = v ("eqin") > 0.5f, fOn = v ("filtin") > 0.5f;
@@ -868,7 +949,7 @@ void Dark4kAudioProcessorEditor::drawEqScreen (juce::Graphics& g, juce::Rectangl
         return p;
     };
     const float one[4] { 1.0f, 1.0f, 1.0f, 1.0f };
-    const float live[4] { processor.dynScale[0].load(), processor.dynScale[1].load(), processor.dynScale[2].load(), processor.dynScale[3].load() };
+    const float live[4] { target->dynScale[0].load(), target->dynScale[1].load(), target->dynScale[2].load(), target->dynScale[3].load() };
     g.setColour (juce::Colour (0xff5be08a).withAlpha (0.28f));
     g.strokePath (makeCurve (one), juce::PathStrokeType (1.2f, juce::PathStrokeType::curved));
     g.setColour (juce::Colour (0xff5be08a));
@@ -966,17 +1047,24 @@ void Dark4kAudioProcessorEditor::paint (juce::Graphics& g)
         const auto& r = chDisplay;
         g.setColour (juce::Colour (0xff050806)); g.fillRoundedRectangle (r, 4.0f);
         g.setColour (juce::Colour (0xff3a3d45)); g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
-        const juce::String num = juce::String (processor.getChannel()).paddedLeft ('0', 2);
+        const juce::String num = juce::String (target->getChannel()).paddedLeft ('0', 2);
         const juce::Font numF = numberFont (24.0f).withExtraKerningFactor (0.06f);
         const juce::Font txtF = numberFont (16.0f).withExtraKerningFactor (0.16f);
         auto widthOf = [] (const juce::Font& f, const juce::String& s)
         { juce::GlyphArrangement ga; ga.addLineOfText (f, s, 0.0f, 0.0f); return ga.getBoundingBox (0, -1, true).getWidth(); };
-        const float wn = widthOf (numF, num), wt = widthOf (txtF, "CHANNEL"), gap = 16.0f;
-        const float x0 = r.getCentreX() - (wn + gap + wt) * 0.5f;
+        const juce::String label = target->getTrackName().trim().toUpperCase();
+        const juce::String shown = label.isEmpty() ? juce::String ("CHANNEL") : label;
+        const float gap = 14.0f, wn = widthOf (numF, num);
+        const float maxT = r.getWidth() - wn - gap - 34.0f;
+        const float wt = juce::jmin (widthOf (txtF, shown), maxT);
+        const float x0 = r.getCentreX() - 6.0f - (wn + gap + wt) * 0.5f;
         g.setColour (juce::Colour (0xffe0343a)); g.setFont (numF);
         g.drawText (num, juce::Rectangle<float> (x0 - 2.0f, r.getY(), wn + 6.0f, r.getHeight()), juce::Justification::centredLeft, false);
         g.setColour (juce::Colour (0xff4fe08a)); g.setFont (txtF);
-        g.drawText ("CHANNEL", juce::Rectangle<float> (x0 + wn + gap, r.getY(), wt + 8.0f, r.getHeight()), juce::Justification::centredLeft, false);
+        g.drawText (shown, juce::Rectangle<float> (x0 + wn + gap, r.getY(), wt + 4.0f, r.getHeight()), juce::Justification::centredLeft, true);
+        // flechita: indica que se puede elegir otro canal
+        juce::Path tri; tri.addTriangle (r.getRight() - 20.0f, r.getCentreY() - 3.0f, r.getRight() - 10.0f, r.getCentreY() - 3.0f, r.getRight() - 15.0f, r.getCentreY() + 3.5f);
+        g.setColour (juce::Colour (0xff4fe08a).withAlpha (target == &processor ? 0.55f : 0.95f)); g.fillPath (tri);
     }
 
     // placa del logo (hundida en el panel oscuro)
@@ -1020,6 +1108,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.3", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v4.4", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

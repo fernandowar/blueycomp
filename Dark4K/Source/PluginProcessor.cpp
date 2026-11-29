@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <algorithm>
 #include "PluginEditor.h"
 
 constexpr float Dark4kAudioProcessor::kAttackMs[3];
@@ -157,10 +158,30 @@ Dark4kAudioProcessor::Dark4kAudioProcessor()
 
     // Cada instancia nueva nace como un canal distinto de la consola
     setChannel (1 + juce::Random::getSystemRandom().nextInt (64));
+
+    const juce::ScopedLock sl (registryLock());
+    registry().push_back (this);
+}
+
+void Dark4kAudioProcessor::updateTrackProperties (const TrackProperties& props)
+{
+    const juce::ScopedLock sl (nameLock);
+    trackName = props.name.has_value() ? *props.name : juce::String();
 }
 
 Dark4kAudioProcessor::~Dark4kAudioProcessor()
 {
+    {
+        // avisar a las interfaces que estaban mirando esta instancia, antes de destruirla
+        std::vector<InstanceListener*> ls;
+        {
+            const juce::ScopedLock sl (registryLock());
+            auto& r = registry();
+            r.erase (std::remove (r.begin(), r.end(), this), r.end());
+            ls = listeners();
+        }
+        for (auto* l : ls) l->instanceRemoved (this);
+    }
     if (soloRegistered) soloCount().fetch_sub (1);
 }
 

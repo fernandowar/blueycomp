@@ -54,6 +54,20 @@ public:
     std::atomic<float> dynScale[4] { 1.0f, 1.0f, 1.0f, 1.0f };
     void rerollChannel();
 
+    // ---- Registro de instancias (mismo proceso): permite elegir otro canal desde la interfaz ----
+    struct InstanceListener { virtual ~InstanceListener() = default; virtual void instanceRemoved (Dark4kAudioProcessor*) = 0; };
+    static juce::CriticalSection& registryLock() { static juce::CriticalSection l; return l; }
+    static std::vector<Dark4kAudioProcessor*>& registry() { static std::vector<Dark4kAudioProcessor*> r; return r; }
+    static std::vector<InstanceListener*>& listeners() { static std::vector<InstanceListener*> l; return l; }
+    static bool isAlive (Dark4kAudioProcessor* p)
+    {
+        const juce::ScopedLock sl (registryLock());
+        return std::find (registry().begin(), registry().end(), p) != registry().end();
+    }
+    // nombre del track que informa el host (vacio si el host no lo da)
+    juce::String getTrackName() const { const juce::ScopedLock sl (nameLock); return trackName; }
+    void updateTrackProperties (const TrackProperties&) override;
+
     static constexpr float kAttackMs[3] = { 1.0f, 10.0f, 30.0f };   // rapido / medio / lento
 
 private:
@@ -69,6 +83,8 @@ private:
               ironDrift = 0;
     } var;
     std::atomic<int> channel { 1 };
+    juce::CriticalSection nameLock;
+    juce::String trackName;
     std::atomic<bool> varDirty { true };
 
     // Ajustes fijos del VCA (los mismos del Dark VCA)
