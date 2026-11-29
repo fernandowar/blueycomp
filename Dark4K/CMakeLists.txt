@@ -5,7 +5,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "" FORCE)
 endif()
 
-project(Dark4K VERSION 4.2.0)
+project(Dark4K VERSION 4.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ juce_add_binary_data(Dark4kFonts
         Fonts/Michroma.ttf
         Fonts/BarlowSemiBold.ttf
         Fonts/BarlowMedium.ttf
+        Fonts/TomorrowSemiBold.ttf
         Fonts/LiberationSans-Regular.ttf
         Fonts/LiberationSans-Bold.ttf)
 

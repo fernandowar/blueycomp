@@ -17,6 +17,16 @@ namespace
         static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::Michroma_ttf, Dark4kFontData::Michroma_ttfSize);
         return juce::Font (juce::FontOptions (tf).withHeight (size));
     }
+    juce::Font logoFont (float size)
+    {
+        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::TomorrowSemiBold_ttf, Dark4kFontData::TomorrowSemiBold_ttfSize);
+        return juce::Font (juce::FontOptions (tf).withHeight (size));
+    }
+    juce::Font sectionFont (float size)
+    {
+        static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::BarlowSemiBold_ttf, Dark4kFontData::BarlowSemiBold_ttfSize);
+        return juce::Font (juce::FontOptions (tf).withHeight (size));
+    }
     juce::Font headFont (float size)
     {
         static juce::Typeface::Ptr tf = loadTypeface (Dark4kFontData::LiberationSansRegular_ttf, Dark4kFontData::LiberationSansRegular_ttfSize);
@@ -228,106 +238,42 @@ void D4kLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int widt
 //==============================================================================
 void D4kButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
-    if ((bool) getProperties().getWithDefault ("ssl", false))
-    {
-        // tecla fisica estilo SSL: pozo oscuro + tecla con cara superior y canto lateral
-        auto well = getLocalBounds().toFloat().reduced (2.0f);
-        g.setColour (juce::Colour (0xff0b0b0d).withAlpha (0.55f));
-        g.fillRoundedRectangle (well, 7.0f);
-        const float lift = down ? 1.0f : 2.5f;                 // altura de la tecla
-        auto face = well.reduced (5.0f);
-        face.setHeight (face.getHeight() - 2.5f);
-        face = face.translated (0.0f, 2.5f - lift);
-        // sombra proyectada dentro del pozo
-        juce::DropShadow (juce::Colours::black.withAlpha (0.8f), 7, { 0, (int) lift + 1 }).drawForRectangle (g, face.toNearestInt());
-        // canto lateral (parte baja de la tecla)
-        auto side = face.withHeight (face.getHeight() + lift);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4b50), 0.0f, face.getCentreY(), juce::Colour (0xff232427), 0.0f, side.getBottom(), false));
-        g.fillRoundedRectangle (side, 5.5f);
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.drawRoundedRectangle (side.reduced (0.5f), 5.5f, 1.0f);
-        // cara superior
-        const auto top = over ? juce::Colour (0xff9a9b9f) : juce::Colour (0xff909195);
-        const auto bot = over ? juce::Colour (0xff808186) : juce::Colour (0xff77787d);
-        g.setGradientFill (juce::ColourGradient (top, 0.0f, face.getY(), bot, 0.0f, face.getBottom(), false));
-        g.fillRoundedRectangle (face, 5.0f);
-        {
-            juce::Graphics::ScopedSaveState ss (g);
-            juce::Path clip; clip.addRoundedRectangle (face, 5.0f);
-            g.reduceClipRegion (clip);
-            for (float yy = face.getY() + 1.0f; yy < face.getBottom(); yy += 2.0f)
-            {
-                g.setColour (juce::Colours::black.withAlpha (0.03f));
-                g.drawHorizontalLine ((int) yy, face.getX(), face.getRight());
-            }
-            // brillo suave superior y leve oscurecimiento en los bordes (cara ligeramente curva)
-            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.14f), 0.0f, face.getY(),
-                                                     juce::Colours::transparentWhite, 0.0f, face.getY() + face.getHeight() * 0.45f, false));
-            g.fillRect (face);
-            g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.07f), face.getX(), 0.0f,
-                                                     juce::Colours::transparentBlack, face.getX() + 9.0f, 0.0f, false));
-            g.fillRect (face);
-            g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.07f), face.getRight(), 0.0f,
-                                                     juce::Colours::transparentBlack, face.getRight() - 9.0f, 0.0f, false));
-            g.fillRect (face);
-        }
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawHorizontalLine ((int) (face.getY() + 0.5f), face.getX() + 5.0f, face.getRight() - 5.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.22f));
-        g.drawRoundedRectangle (face.reduced (0.5f), 5.0f, 1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.35f));
-        g.drawHorizontalLine ((int) (face.getBottom() - 1.0f), face.getX() + 4.0f, face.getRight() - 4.0f);
-        const auto r = face;
-        // letra grabada
-        g.setFont (numberFont (14.0f).withHorizontalScale (0.92f).withExtraKerningFactor (0.03f));
-        g.setColour (juce::Colours::white.withAlpha (0.30f));
-        g.drawText (getButtonText(), r.translated (0.0f, 1.0f), juce::Justification::centred, false);
-        g.setColour (juce::Colour (0xff3a3b3f));
-        g.drawText (getButtonText(), r, juce::Justification::centred, false);
-        return;
-    }
+    // estilo "cristal": vidrio oscuro retroiluminado, el texto brilla ambar al prenderse
+    // (tambien lo usa el boton de ataque FAST/MED/SLOW, que siempre se ve en reposo)
+    const bool isCycle = (bool) getProperties().getWithDefault ("ssl", false);
     auto b = getLocalBounds().toFloat().reduced (2.0f);
-    const bool on = getToggleState();
+    const bool on = getToggleState() && ! isCycle;
 
-    juce::DropShadow (juce::Colours::black.withAlpha (0.65f), 6, { 0, 2 }).drawForRectangle (g, b.toNearestInt());
-    // bisel oscuro
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff34363c), b.getX(), b.getY(), juce::Colour (0xff08090b), b.getX(), b.getBottom(), false));
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff08090b), b.getX(), b.getY(), juce::Colour (0xff1e1f23), b.getX(), b.getBottom(), false));
     g.fillRoundedRectangle (b, 5.0f);
-    g.setColour (juce::Colour (0xff5a5d66).withAlpha (0.55f));
-    g.drawRoundedRectangle (b.reduced (0.6f), 5.0f, 1.0f);
+    g.setColour (juce::Colour (down ? 0xff5a5d66 : over ? 0xff52555d : 0xff464850));
+    g.drawRoundedRectangle (b.reduced (0.5f), 5.0f, 1.0f);
+    g.setColour (juce::Colours::black);
+    g.drawRoundedRectangle (b.reduced (3.0f), 3.0f, 1.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.drawHorizontalLine ((int) (b.getY() + 1.0f), b.getX() + 6.0f, b.getRight() - 6.0f);
 
-    // lente
-    auto lens = b.reduced (juce::jmax (3.0f, b.getHeight() * 0.13f));
+    if (on)
+        for (int i = 0; i < 5; ++i)   // resplandor interior ambar
+        {
+            g.setColour (juce::Colour (0xffff8c1e).withAlpha (0.045f));
+            g.fillRoundedRectangle (b.reduced (8.0f - (float) i * 1.6f, 5.0f - (float) i * 0.8f), 5.0f);
+        }
+
+    const float size = b.getHeight() >= 26.0f ? 15.0f : 13.5f;
+    g.setFont (sectionFont (size));
+    const auto text = getButtonText();
     if (on)
     {
-        g.setColour (juce::Colour (0xffff9a3a).withAlpha (0.22f));
-        g.fillRoundedRectangle (lens.expanded (3.0f), 5.0f);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffdca6), lens.getX(), lens.getY(), juce::Colour (0xffe9862a), lens.getX(), lens.getBottom(), false));
+        g.setColour (juce::Colour (0xffff8214).withAlpha (0.16f));
+        for (float dx : { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f })
+            for (float dy : { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f })
+                g.drawText (text, b.translated (dx, dy), juce::Justification::centred, false);
+        g.setColour (juce::Colour (0xffffb046));
     }
     else
-    {
-        juce::Colour t (0xffc8cbd1), bt (0xff878a92);
-        if (down) { t = t.darker (0.2f); bt = bt.darker (0.2f); }
-        else if (over) { t = t.brighter (0.08f); bt = bt.brighter (0.08f); }
-        g.setGradientFill (juce::ColourGradient (t, lens.getX(), lens.getY(), bt, lens.getX(), lens.getBottom(), false));
-    }
-    g.fillRoundedRectangle (lens, 3.0f);
-    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (on ? 0.45f : 0.38f), lens.getX(), lens.getY(),
-                                             juce::Colours::transparentWhite, lens.getX(), lens.getCentreY(), false));
-    g.fillRoundedRectangle (lens.withHeight (lens.getHeight() * 0.5f), 3.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
-    g.drawRoundedRectangle (lens.reduced (0.5f), 3.0f, 1.0f);
-
-    if ((bool) getProperties().getWithDefault ("ref", false))
-    {
-        g.setColour (on ? juce::Colour (0xff4a2208) : juce::Colour (0xff35373c));
-        g.setFont (headFont (lens.getHeight() > 24.0f ? 14.5f : 13.5f).withHorizontalScale (0.9f));
-        g.drawText (getButtonText(), lens, juce::Justification::centred, false);
-        return;
-    }
-    g.setColour (on ? juce::Colour (0xff3a1d05) : juce::Colour (0xff1b1c20));
-    g.setFont (headFont (lens.getHeight() > 20.0f ? 16.0f : 13.5f).withExtraKerningFactor (0.02f));
-    g.drawText (getButtonText(), lens, juce::Justification::centred, false);
+        g.setColour (juce::Colour (isCycle ? 0xffa4a7ae : 0xff5c5e64));
+    g.drawText (text, b, juce::Justification::centred, false);
 }
 
 Dark4kAudioProcessorEditor::Knob& Dark4kAudioProcessorEditor::addKnob (const juce::String& id, const juce::String& title,
@@ -953,7 +899,7 @@ void Dark4kAudioProcessorEditor::paint (juce::Graphics& g)
     auto label = [&] (const juce::String& t, float x, float y, float size = 14.0f)
     {
         g.setColour (size >= 16.0f ? juce::Colour (0xfff2f3f5) : juce::Colour (0xffd9dce2));
-        g.setFont (headFont (size).withExtraKerningFactor (0.02f));
+        g.setFont (sectionFont (size + 2.0f).withExtraKerningFactor (0.06f));
         g.drawText (t, juce::Rectangle<float> (x, y - 11.0f, 150.0f, 22.0f), juce::Justification::centredLeft, false);
     };
     // ---- Izquierda ----
@@ -1041,7 +987,7 @@ void Dark4kAudioProcessorEditor::paint (juce::Graphics& g)
         g.fillRoundedRectangle (pl, 6.0f);
         g.setColour (juce::Colour (0xff050608)); g.drawRoundedRectangle (pl.reduced (0.5f), 6.0f, 1.2f);
         g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawLine (pl.getX() + 6.0f, pl.getBottom() + 1.0f, pl.getRight() - 6.0f, pl.getBottom() + 1.0f, 1.0f);
-        g.setFont (titleFont (27.0f).withExtraKerningFactor (0.1f));
+        g.setFont (logoFont (33.0f).withExtraKerningFactor (0.09f));
         g.setColour (juce::Colours::black.withAlpha (0.7f));
         g.drawText ("DARK 4K", pl.withHeight (44.0f).translated (0.0f, 8.0f), juce::Justification::centred, false);
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff4f5f7), 0.0f, pl.getY() + 10.0f, juce::Colour (0xff9fa3ac), 0.0f, pl.getY() + 50.0f, false));
@@ -1049,7 +995,7 @@ void Dark4kAudioProcessorEditor::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff4fe08a).withAlpha (0.55f));
         g.fillRect (pl.getCentreX() - 56.0f, pl.getY() + 51.0f, 112.0f, 1.0f);
         g.setColour (juce::Colour (0xff8d919a));
-        g.setFont (headFont (11.5f).withExtraKerningFactor (0.30f));
+        g.setFont (sectionFont (12.5f).withExtraKerningFactor (0.34f));
         g.drawText ("CHANNEL STRIP", pl.withTrimmedTop (53.0f), juce::Justification::centred, false);
     }
 
@@ -1074,6 +1020,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.2", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v4.3", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

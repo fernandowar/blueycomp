@@ -242,7 +242,7 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     // Transformador "detras de camara" (mismo motor de Dark Transformer)
     maxBlock = juce::jmax (1, samplesPerBlock);
     oversampling = std::make_unique<juce::dsp::Oversampling<float>> (
-        2, kIronOrder, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+        2, kIronOrder, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     oversampling->initProcessing ((size_t) maxBlock);
     ironLatency = (int) std::lround (oversampling->getLatencyInSamples());
     setLatencySamples (ironLatency);
