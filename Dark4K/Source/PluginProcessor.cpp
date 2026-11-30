@@ -1,5 +1,5 @@
 #include "PluginProcessor.h"
-#include <algorithm>
+#include <cstring>
 #include "PluginEditor.h"
 
 constexpr float Dark4kAudioProcessor::kAttackMs[3];
@@ -158,30 +158,77 @@ Dark4kAudioProcessor::Dark4kAudioProcessor()
 
     // Cada instancia nueva nace como un canal distinto de la consola
     setChannel (1 + juce::Random::getSystemRandom().nextInt (64));
-
-    const juce::ScopedLock sl (registryLock());
-    registry().push_back (this);
 }
 
 void Dark4kAudioProcessor::updateTrackProperties (const TrackProperties& props)
 {
     const juce::ScopedLock sl (nameLock);
-    trackName = props.name.has_value() ? *props.name : juce::String();
+    hostName = props.name.has_value() ? *props.name : juce::String();
+}
+
+namespace
+{
+    // UIDs de PreSonus (DECLARE_CLASS_IID) en el orden de bytes que usa VST3 (COM en Windows, big-endian en el resto)
+    struct Tuid { char b[16]; };
+    constexpr Tuid makeTuid (uint32_t l1, uint32_t l2, uint32_t l3, uint32_t l4)
+    {
+       #if JUCE_WINDOWS
+        return { { (char) (l1 & 0xff), (char) ((l1 >> 8) & 0xff), (char) ((l1 >> 16) & 0xff), (char) ((l1 >> 24) & 0xff),
+                   (char) ((l2 >> 16) & 0xff), (char) ((l2 >> 24) & 0xff), (char) (l2 & 0xff), (char) ((l2 >> 8) & 0xff),
+                   (char) ((l3 >> 24) & 0xff), (char) ((l3 >> 16) & 0xff), (char) ((l3 >> 8) & 0xff), (char) (l3 & 0xff),
+                   (char) ((l4 >> 24) & 0xff), (char) ((l4 >> 16) & 0xff), (char) ((l4 >> 8) & 0xff), (char) (l4 & 0xff) } };
+       #else
+        return { { (char) ((l1 >> 24) & 0xff), (char) ((l1 >> 16) & 0xff), (char) ((l1 >> 8) & 0xff), (char) (l1 & 0xff),
+                   (char) ((l2 >> 24) & 0xff), (char) ((l2 >> 16) & 0xff), (char) ((l2 >> 8) & 0xff), (char) (l2 & 0xff),
+                   (char) ((l3 >> 24) & 0xff), (char) ((l3 >> 16) & 0xff), (char) ((l3 >> 8) & 0xff), (char) (l3 & 0xff),
+                   (char) ((l4 >> 24) & 0xff), (char) ((l4 >> 16) & 0xff), (char) ((l4 >> 8) & 0xff), (char) (l4 & 0xff) } };
+       #endif
+    }
+    constexpr Tuid kIdProvider = makeTuid (0x483e61ea, 0x17994494, 0x8199a35a, 0xebb35e3c);   // IContextInfoProvider
+    constexpr Tuid kIdHandler  = makeTuid (0xc3b17bc0, 0x2c174494, 0x80293402, 0xfbc4bbf8);   // IContextInfoHandler
+    constexpr Tuid kIdUnknown  = makeTuid (0x00000000, 0x00000000, 0xC0000000, 0x00000046);   // FUnknown
+    bool sameId (const char* a, const Tuid& t) { return std::memcmp (a, t.b, 16) == 0; }
+}
+
+int32_t Dark4kAudioProcessor::PslContextInfoHandler::queryInterface (const char* iid, void** obj)
+{
+    if (sameId (iid, kIdHandler) || sameId (iid, kIdUnknown)) { *obj = this; return 0; }   // kResultOk
+    *obj = nullptr;
+    return -1;
+}
+
+int32_t Dark4kAudioProcessor::queryIEditController (const Steinberg::TUID iid, void** obj)
+{
+    if (sameId (reinterpret_cast<const char*> (iid), kIdHandler)) { *obj = static_cast<PslUnknown*> (&pslHandler); return 0; }
+    *obj = nullptr;
+    return -1;
+}
+
+void Dark4kAudioProcessor::setIComponentHandler (Steinberg::FUnknown* handler)
+{
+    if (pslProvider != nullptr) { pslProvider->release(); pslProvider = nullptr; }
+    if (handler == nullptr) return;
+    void* p = nullptr;
+    if (reinterpret_cast<PslUnknown*> (handler)->queryInterface (kIdProvider.b, &p) == 0 && p != nullptr)
+    {
+        pslProvider = static_cast<PslContextInfoProvider*> (p);
+        hostNameDirty.store (true);
+    }
+}
+
+void Dark4kAudioProcessor::refreshHostName()
+{
+    if (pslProvider == nullptr) return;
+    char16_t buf[128] = {};
+    if (pslProvider->getContextInfoString (buf, 127, "name") != 0) return;
+    juce::String n (juce::CharPointer_UTF16 (reinterpret_cast<const juce::CharPointer_UTF16::CharType*> (buf)));
+    const juce::ScopedLock sl (nameLock);
+    hostName = n.trim();
 }
 
 Dark4kAudioProcessor::~Dark4kAudioProcessor()
 {
-    {
-        // avisar a las interfaces que estaban mirando esta instancia, antes de destruirla
-        std::vector<InstanceListener*> ls;
-        {
-            const juce::ScopedLock sl (registryLock());
-            auto& r = registry();
-            r.erase (std::remove (r.begin(), r.end(), this), r.end());
-            ls = listeners();
-        }
-        for (auto* l : ls) l->instanceRemoved (this);
-    }
+    if (pslProvider != nullptr) { pslProvider->release(); pslProvider = nullptr; }
     if (soloRegistered) soloCount().fetch_sub (1);
 }
 

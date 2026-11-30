@@ -10,7 +10,8 @@
 // saturación y profundidad) + puerta básica + trim de entrada y fader de salida.
 // Cada instancia es un "canal" distinto: pequeñas tolerancias analógicas (ganancias, frecuencias,
 // umbral, ataque, saturación) derivadas de un número de canal que se guarda con el proyecto.
-class Dark4kAudioProcessor : public juce::AudioProcessor
+class Dark4kAudioProcessor : public juce::AudioProcessor,
+                             private juce::VST3ClientExtensions
 {
 public:
     Dark4kAudioProcessor();
@@ -54,23 +55,48 @@ public:
     std::atomic<float> dynScale[4] { 1.0f, 1.0f, 1.0f, 1.0f };
     void rerollChannel();
 
-    // ---- Registro de instancias (mismo proceso): permite elegir otro canal desde la interfaz ----
-    struct InstanceListener { virtual ~InstanceListener() = default; virtual void instanceRemoved (Dark4kAudioProcessor*) = 0; };
-    static juce::CriticalSection& registryLock() { static juce::CriticalSection l; return l; }
-    static std::vector<Dark4kAudioProcessor*>& registry() { static std::vector<Dark4kAudioProcessor*> r; return r; }
-    static std::vector<InstanceListener*>& listeners() { static std::vector<InstanceListener*> l; return l; }
-    static bool isAlive (Dark4kAudioProcessor* p)
+    // Nombre del canal: el que escribe el usuario en la pantalla (se guarda en la sesion) o, si no hay,
+    // el que informa el host (si lo informa)
+    juce::String getTrackName() const
     {
-        const juce::ScopedLock sl (registryLock());
-        return std::find (registry().begin(), registry().end(), p) != registry().end();
+        const juce::String own = apvts.state.getProperty ("trackname", "").toString();
+        if (own.isNotEmpty()) return own;
+        const juce::ScopedLock sl (nameLock);
+        return hostName;
     }
-    // nombre del track que informa el host (vacio si el host no lo da)
-    juce::String getTrackName() const { const juce::ScopedLock sl (nameLock); return trackName; }
+    void setCustomName (const juce::String& n) { apvts.state.setProperty ("trackname", n.trim().substring (0, 24), nullptr); }
     void updateTrackProperties (const TrackProperties&) override;
+    // Studio One (extension PreSonus "ContextInfo" del VST3): pregunta el nombre del canal al host
+    void refreshHostName();
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; }
 
     static constexpr float kAttackMs[3] = { 1.0f, 10.0f, 30.0f };   // rapido / medio / lento
 
 private:
+    // --- VST3ClientExtensions ---
+    int32_t queryIEditController (const Steinberg::TUID iid, void** obj) override;
+    void setIComponentHandler (Steinberg::FUnknown* handler) override;
+
+    // Copia minima de las interfaces COM de PreSonus (mismo layout de vtable) para no depender de los headers del SDK
+    struct PslUnknown { virtual int32_t queryInterface (const char* iid, void** obj) = 0; virtual uint32_t addRef() = 0; virtual uint32_t release() = 0; };
+    struct PslContextInfoProvider : PslUnknown
+    {
+        virtual int32_t getContextInfoValue (int32_t& value, const char* id) = 0;
+        virtual int32_t getContextInfoString (char16_t* str, int32_t maxCharCount, const char* id) = 0;
+    };
+    struct PslContextInfoHandler : PslUnknown
+    {
+        explicit PslContextInfoHandler (Dark4kAudioProcessor& o) : owner (o) {}
+        int32_t queryInterface (const char* iid, void** obj) override;
+        uint32_t addRef() override { return 1; }
+        uint32_t release() override { return 1; }
+        virtual void notifyContextInfoChange() { owner.hostNameDirty.store (true); }
+        Dark4kAudioProcessor& owner;
+    };
+    PslContextInfoHandler pslHandler { *this };
+    PslContextInfoProvider* pslProvider = nullptr;
+    std::atomic<bool> hostNameDirty { true };
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void setChannel (int ch);
     void updateFilters();
@@ -83,8 +109,8 @@ private:
               ironDrift = 0;
     } var;
     std::atomic<int> channel { 1 };
-    juce::CriticalSection nameLock;
-    juce::String trackName;
+    mutable juce::CriticalSection nameLock;
+    juce::String hostName;
     std::atomic<bool> varDirty { true };
 
     // Ajustes fijos del VCA (los mismos del Dark VCA)

@@ -59,8 +59,7 @@ private:
 
 //==============================================================================
 class Dark4kAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                   private juce::Timer,
-                                   private Dark4kAudioProcessor::InstanceListener
+                                   private juce::Timer
 {
 public:
     explicit Dark4kAudioProcessorEditor (Dark4kAudioProcessor&);
@@ -85,14 +84,7 @@ private:
     {
         std::unique_ptr<D4kButton> button;
         std::unique_ptr<juce::ParameterAttachment> att;
-        juce::String id;
-        bool invert = false;
     };
-    void bindToggle (Toggle&);
-    void bindAttack();
-    void setTarget (Dark4kAudioProcessor*);
-    void instanceRemoved (Dark4kAudioProcessor*) override;
-    void showChannelMenu();
 
     Knob& addKnob (const juce::String& id, const juce::String& title, const juce::String& unit,
                    juce::Colour cap, double reset, std::vector<std::pair<double, juce::String>> marks, bool discrete = false);
@@ -109,14 +101,15 @@ private:
     static float cLx() { return 238.0f * 1.5f; }
     static float cW() { return (395.0f - 238.0f) * 1.5f; }
 
-    Dark4kAudioProcessor& processor;     // la instancia propia de esta ventana
-    Dark4kAudioProcessor* target;        // la instancia que se esta mostrando/controlando
-    juce::String lastName; int lastChan = -1;
+    Dark4kAudioProcessor& processor;
     D4kLookAndFeel laf;
 
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<std::unique_ptr<Toggle>> toggles;
     juce::Slider fader;
+    juce::TextEditor nameEditor;
+    juce::String lastName; int lastChan = -1; int nameTick = 0;
+    void commitName();
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> faderAtt;
     D4kButton attackBtn { "MED", juce::Colour(), false };
     std::unique_ptr<juce::ParameterAttachment> attackAtt;
