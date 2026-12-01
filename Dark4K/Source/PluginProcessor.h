@@ -135,8 +135,11 @@ private:
     float dcX[2] {}, dcY[2] {}, dcCoeff = 0.999f;
     float exLp[2] {}, sideLo = 0, sideHi = 0, exCoeff = 0.3f, sideLoCoeff = 0.02f, sideHiCoeff = 0.2f;
     float eqGritLp[2] {};
-    // Puerta básica
+    // Puerta para baterias (estilo Silencer): umbral + Bleed (platos) + release
     float gateLevel = 0, gateGainDb = 0, gateHold = 0;
+    bool gateOpenState = true;
+    float gLoEnv = 1.0f, gHiEnv = 1.0f, hiEnvL = 0.0f, hiRefL = 0.0f, redSm = 0.0f;
+    d4k::Biquad gateHp1, gateHp2;   // separa la banda alta (> 4 kHz): platos / bleed
 
     juce::SmoothedValue<float> thresholdDb, makeupGain, inGain, outGain, wetMix, gateThrDb, gateRangeDb;
     juce::SmoothedValue<float> eqMix, dynMix, compMix, soloMute;

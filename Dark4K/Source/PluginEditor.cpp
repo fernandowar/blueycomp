@@ -340,10 +340,10 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     addKnob ("intrim", "IN TRIM", "dB", white, 0.0, { { -20, "-20" }, { -10, "" }, { 0, "0" }, { 10, "" }, { 20, "+20" } });
     addKnob ("ratio", "RATIO", "", silver, 3.0, { { 1, "1" }, { 2, "2" }, { 3, "3" }, { 5, "5" }, { 8, "8" }, { 20, "20" }, { 100, juce::String::fromUTF8 ("\xe2\x88\x9e") } });
     addKnob ("threshold", "THRESHOLD", "", silver, 10.0,
-             { { 10, "+10" }, { 5, "+5" }, { 0, "0" }, { -5, "-5" }, { -10, "-10" }, { -15, "-15" }, { -20, "-20" } });
+             { { 10, "+10" }, { 5, "+5" }, { 0, "0" }, { -5, "-5" }, { -10, "-10" }, { -15, "-15" }, { -20, "-20" }, { -25, "-25" }, { -30, "-30" } });
     addKnob ("release", "RELEASE", "", silver, 0.1, { { 0.1, ".1" }, { 0.2, ".2" }, { 0.4, ".4" }, { 0.8, ".8" }, { 1.2, "1.2" } });
     addKnob ("gatethr", "THRESHOLD", "", green, -70.0, { { -70, "OFF" }, { -50, "-50" }, { -30, "-30" }, { -10, "-10" }, { 0, "0" } });
-    addKnob ("gaterange", "RANGE", "", green, 0.0, { { 0, "0" }, { 10, "10" }, { 20, "20" }, { 30, "30" }, { 40, "40" } });
+    addKnob ("gaterange", "BLEED", "", green, 50.0, { { 0, "0" }, { 25, "25" }, { 50, "50" }, { 75, "75" }, { 100, "100" } });
     addKnob ("gaterel", "RELEASE", "", green, 0.2, { { 0.1, ".1" }, { 0.2, ".2" }, { 0.4, ".4" }, { 1, "1" }, { 2, "2" }, { 4, "4" } });
 
     const juce::Colour none = juce::Colours::transparentBlack;
@@ -824,9 +824,13 @@ void Dark4kAudioProcessorEditor::drawLadder (juce::Graphics& g, juce::Rectangle<
         g.setColour (juce::Colour (0xffc3c6cd));
         g.setFont (numberFont (12.0f));
         g.drawText (juce::String (rows[i].db), juce::Rectangle<float> (box.getCentreX() - 14.0f, y - 7.0f, 28.0f, 14.0f), juce::Justification::centred, false);
+        // encendido graduado: cada LED se prende poco a poco entre el nivel anterior y el suyo,
+        // asi con compresion suave (< 3 dB) el medidor igual se ve vivo
+        const float lo = i == 4 ? 0.0f : (float) rows[i + 1].db;   // la fila de abajo es el nivel anterior
+        const float fr = juce::jlimit (0.0f, 1.0f, (grSmoothed - lo) / ((float) rows[i].db - lo));
         const bool lit = grSmoothed >= (float) rows[i].db * 0.999f;
         if (lit) { g.setColour (rows[i].col.withAlpha (0.35f)); g.fillEllipse (rx - 7.0f, y - 7.0f, 14.0f, 14.0f); }
-        g.setColour (lit ? rows[i].col : rows[i].col.withMultipliedBrightness (0.2f));
+        g.setColour (rows[i].col.withMultipliedBrightness (lit ? 1.0f : 0.2f + 0.6f * fr));
         g.fillEllipse (rx - 3.5f, y - 3.5f, 7.0f, 7.0f);
     }
 }
@@ -1066,6 +1070,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.6", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v4.7", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

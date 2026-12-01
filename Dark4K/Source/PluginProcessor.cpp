@@ -139,7 +139,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
     db ("makeup", "Makeup", 0.0f, 15.0f, 0.0f);
     l.add (std::make_unique<F> (juce::ParameterID { "gatethr", 1 }, "Gate Threshold", juce::NormalisableRange<float> (-70.0f, 0.0f, 1.0f), -70.0f,
                                 Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return x <= -69.5f ? juce::String ("OFF") : juce::String ((int) std::lround (x)); })));
-    db ("gaterange", "Gate Range", 0.0f, 40.0f, 0.0f);
+    l.add (std::make_unique<F> (juce::ParameterID { "gaterange", 1 }, "Bleed", juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f,
+                                Attr().withLabel ("%").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
     l.add (std::make_unique<F> (juce::ParameterID { "gaterel", 1 }, "Gate Release", stopRange ({ 0.1f, 0.2f, 0.4f, 1.0f, 2.0f, 4.0f }, 0.01f), 0.2f,
                                 Attr().withLabel ("s").withStringFromValueFunction ([] (float x, int) { return juce::String (x, 2); })));
     return l;
@@ -292,6 +293,9 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     sideHiCoeff = onePole (1500.0f);
     exLp[0] = exLp[1] = sideLo = sideHi = 0.0f;
     gateLevel = 0.0f; gateGainDb = 0.0f; gateHold = 0.0f;
+    gateOpenState = true; gLoEnv = gHiEnv = 1.0f; hiEnvL = hiRefL = redSm = 0.0f;
+    gateHp1.highPass (sr, 4000.0, 0.7071); gateHp2.highPass (sr, 4000.0, 0.7071);
+    gateHp1.reset(); gateHp2.reset();
     for (auto* b : { &hpf1, &hpf2, &lpf, &hf, &hmf, &lmf, &lf }) b->reset();
 
     const double ramp = 0.02;
@@ -468,8 +472,15 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     compMix.setTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
 
     const float slope = 1.0f - 1.0f / juce::jmax (1.0f, prm[pRatio]->load());
-    const float gateAtk = 1.0f - std::exp (-1.0f / (0.0004f * (float) sampleRate));
-    const float gateRel = 1.0f - std::exp (-1.0f / (juce::jmax (0.05f, prm[pGateRel]->load()) * (float) sampleRate));
+    const float srF = (float) sampleRate;
+    const auto coefMs = [srF] (float sec) { return 1.0f - std::exp (-1.0f / (sec * srF)); };
+    const float bleedBlk = juce::jlimit (0.0f, 1.0f, prm[pGateRange]->load() * 0.01f);
+    const float gateRelSec = juce::jmax (0.05f, prm[pGateRel]->load());
+    const float gateAtk = coefMs (0.0002f);
+    const float gateRel = coefMs (gateRelSec);
+    const float gateRelHi = coefMs (juce::jmax (0.03f, gateRelSec * (1.0f - 0.85f * bleedBlk)));   // los platos se cierran mas rapido
+    const float hiAtk = coefMs (0.001f), hiRelC = coefMs (0.040f), redAtk = coefMs (0.005f), redRel = coefMs (0.060f);
+    const float hiRefDecay = std::exp (-1.0f / (0.300f * srF));
     const float lvlDecay = std::exp (-1.0f / (0.005f * (float) sampleRate));
     const float holdSamples = 0.02f * (float) sampleRate;
 
@@ -545,19 +556,47 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         {
             float dyn[2] { w[0], w[1] };
 
-            // Puerta (downward expander básico, enlazada)
-            float pk = 0.0f;
-            for (int ch = 0; ch < numCh; ++ch) pk = juce::jmax (pk, std::abs (dyn[ch]));
+            // Puerta para baterias (estilo Silencer): THRESHOLD, BLEED y RELEASE.
+            // La banda alta (> 4 kHz: platos) se procesa aparte; el detector solo escucha la banda baja,
+            // asi un golpe de plato no abre la puerta.
+            float hiS[2] { 0.0f, 0.0f }, loS[2] { 0.0f, 0.0f };
+            float pk = 0.0f, hiPk = 0.0f;
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                hiS[ch] = gateHp2.process (ch, gateHp1.process (ch, dyn[ch]));
+                loS[ch] = dyn[ch] - hiS[ch];
+                pk = juce::jmax (pk, std::abs (loS[ch]));
+                hiPk = juce::jmax (hiPk, std::abs (hiS[ch]));
+            }
             gateLevel = juce::jmax (pk, gateLevel * lvlDecay);
-            if (gRng > 0.05f && (gateOn || std::abs (gateGainDb) > 0.01f))
+            const bool gateActive = gateOn || gLoEnv < 0.9995f || gHiEnv < 0.9995f || redSm > 0.02f;
+            if (gateActive)
             {
                 const float lvDb = juce::Decibels::gainToDecibels (gateLevel, -120.0f);
-                const bool open = lvDb > gThr;
-                if (open) gateHold = holdSamples; else if (gateHold > 0.0f) gateHold -= 1.0f;
-                const float target = (! gateOn || open || gateHold > 0.0f) ? 0.0f : -gRng;
-                gateGainDb += (target > gateGainDb ? gateAtk : gateRel) * (target - gateGainDb);
-                const float gg = juce::Decibels::decibelsToGain (gateGainDb);
-                for (int ch = 0; ch < numCh; ++ch) dyn[ch] *= gg;
+                if (lvDb > gThr) gateOpenState = true; else if (lvDb < gThr - 3.0f) gateOpenState = false;   // histeresis 3 dB
+                if (gateOpenState) gateHold = holdSamples; else if (gateHold > 0.0f) gateHold -= 1.0f;
+                const bool keep = ! gateOn || gThr <= -69.5f || gateOpenState || gateHold > 0.0f;
+                const float tgt = keep ? 1.0f : 0.0f;
+                gLoEnv += (tgt > gLoEnv ? gateAtk : gateRel)   * (tgt - gLoEnv);
+                gHiEnv += (tgt > gHiEnv ? gateAtk : gateRelHi) * (tgt - gHiEnv);
+
+                // Bleed: reduce la dinamica de los agudos (como un Saturn 2 en la banda alta): lo que queda
+                // por debajo del pico reciente de agudos (la cola/resonancia de los platos) se atenua.
+                hiEnvL += (hiPk > hiEnvL ? hiAtk : hiRelC) * (hiPk - hiEnvL);
+                hiRefL = juce::jmax (hiEnvL, hiRefL * hiRefDecay);
+                float redTarget = 0.0f;
+                const float bleed = juce::jlimit (0.0f, 1.0f, gRng * 0.01f);
+                if (gateOn && bleed > 0.001f && hiRefL > 1.0e-5f)
+                {
+                    const float drop = juce::Decibels::gainToDecibels (hiRefL, -120.0f) - juce::Decibels::gainToDecibels (juce::jmax (hiEnvL, 1.0e-6f), -120.0f);
+                    redTarget = juce::jmin (24.0f, bleed * 0.8f * juce::jmax (0.0f, drop - 3.0f));
+                }
+                redSm += (redTarget > redSm ? redAtk : redRel) * (redTarget - redSm);
+
+                constexpr float floorG = 0.004f;   // -48 dB con la puerta cerrada
+                const float gLo = floorG + (1.0f - floorG) * gLoEnv;
+                const float gHi = (floorG + (1.0f - floorG) * gHiEnv) * juce::Decibels::decibelsToGain (-redSm);
+                for (int ch = 0; ch < numCh; ++ch) dyn[ch] = loS[ch] * gLo + hiS[ch] * gHi;
             }
 
             // Detector enlazado (stereo link)

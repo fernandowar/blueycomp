@@ -45,6 +45,12 @@ struct Biquad
         const double A = std::pow (10.0, gainDb / 40.0), w = 2 * kPi * f / sr, al = std::sin (w) / (2 * Q), c = std::cos (w);
         set (1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
     }
+    void highPass (double sr, double f, double Q)
+    {
+        f = std::min (f, sr * 0.45);
+        const double w = 2 * kPi * f / sr, al = std::sin (w) / (2 * Q), c = std::cos (w);
+        set ((1 + c) * 0.5, -(1 + c), (1 + c) * 0.5, 1 + al, -2 * c, 1 - al);
+    }
     void highShelf (double sr, double f, double gainDb, double Q)
     {
         f = std::min (f, sr * 0.45);
