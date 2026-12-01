@@ -365,7 +365,7 @@ void Dark4kAudioProcessor::updateFilters()
     {
         const double f = prm[pHfF]->load() * v.eqFreq[0];
         if (prm[pHfBell]->load() > 0.5f) hf.peak (sr, f, vo.bellGain (gHf), vo.bellQFixed());
-        else                              hf.highShelf (sr, vo.hfShelfFreq (f), vo.shelfGain (gHf), vo.shelfQHf());
+        else                              hf.highShelf (sr, vo.hfShelfFreq (f), vo.shelfGain (gHf), vo.shelfQHf (gHf));
     }
     if (hmfOn) { const double q = prm[pHmfQ]->load(); hmf.peak (sr, vo.hmfFreq (prm[pHmfF]->load() * v.eqFreq[1]), vo.midGain (gHm, q), vo.bellQ (q)); }
     if (lmfOn) { const double q = prm[pLmfQ]->load(); lmf.peak (sr, vo.lmfFreq (prm[pLmfF]->load() * v.eqFreq[2]), vo.midGain (gLm, q), vo.bellQ (q, true)); }
@@ -441,7 +441,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     const int atkIdx = juce::jlimit (0, 2, (int) std::round (prm[pAtk]->load()));
     const float relCoeff = 1.0f - std::exp (-1.0f / (juce::jmax (0.05f, prm[pRel]->load()) * (float) sampleRate));
-    const float attackCoeff = 1.0f - std::exp (-1.0f / (0.001f * kAttackMs[atkIdx] * v.atk * (float) sampleRate));
+    const float attackCoeff = 1.0f - std::exp (-1.0f / (0.001f * kAttackMs[atkIdx] * (float) sampleRate));
     const bool filtersOn = prm[pFiltIn]->load() > 0.5f;
     const bool black = true; // solo EQ Black
     const bool soloOn = prm[pSolo]->load() > 0.5f;
@@ -458,8 +458,8 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     inGain.setTargetValue (juce::Decibels::decibelsToGain (prm[pInTrim]->load() + v.trimDb));
     const float lvl = prm[pLevel]->load();
     outGain.setTargetValue ((lvl <= -79.5f || prm[pCut]->load() > 0.5f) ? 0.0f : juce::Decibels::decibelsToGain (lvl + v.outDb));
-    thresholdDb.setTargetValue (prm[pThr]->load() + v.thrDb - kThrOffsetDb);
-    makeupGain.setTargetValue (juce::Decibels::decibelsToGain (prm[pMakeup]->load() + v.makeupDb));
+    thresholdDb.setTargetValue (prm[pThr]->load() - kThrOffsetDb);
+    makeupGain.setTargetValue (juce::Decibels::decibelsToGain (prm[pMakeup]->load()));
     wetMix.setTargetValue (prm[pBypass]->load() > 0.5f ? 0.0f : 1.0f);
     gateThrDb.setTargetValue (prm[pGateThr]->load());
     gateRangeDb.setTargetValue (prm[pGateRange]->load());
@@ -575,13 +575,12 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             gr = envFast;
             peakGr = juce::jmax (peakGr, gr * cM);
 
-            // Saturación del Dark VCA. "Dinámica": el drive sube un poco con la compresión (el VCA
-            // trabajando = más color), y cada canal tiene su propia asimetría/tolerancia.
+            // Compresor + saturación: copia exacta del algoritmo del Dark VCA (solo cambian los 3 ataques).
             const float grEff = gr * cM;                       // COMP fuera: sin reduccion, pero el color del VCA queda
             const float gain = juce::Decibels::decibelsToGain (-grEff) * (1.0f + cM * (mk - 1.0f));
-            const float drive = kSatDrive * (1.0f + 0.012f * grEff);
-            const float biasCh[2] = { 0.004f + v.satBias, 0.006f + v.satBias };
-            const float gainCh[2] = { 1.0f, 0.994f + v.lrGain };
+            const float drive = kSatDrive;   // igual que el Dark VCA (drive fijo)
+            const float biasCh[2] = { 0.004f, 0.006f };   // igual que el Dark VCA
+            const float gainCh[2] = { 1.0f, 0.994f };
 
             float wet[2] { 0, 0 };
             for (int ch = 0; ch < numCh; ++ch)

@@ -115,7 +115,7 @@ private:
 
     // Ajustes fijos del VCA (los mismos del Dark VCA)
     // el threshold del panel (+10..-20) actua 12 dB mas abajo: comprime antes
-    static constexpr float kThrOffsetDb = 12.0f;
+    static constexpr float kThrOffsetDb = 0.0f;   // sin offset: mismo threshold que el Dark VCA
     static constexpr float kRatio = 3.0f, kKneeDb = 3.0f, kSatDrive = 1.25f, kDepth = 0.4f;
     static constexpr float kRelFixedMs = 100.0f, kRelFastMs = 100.0f, kRelSlowMs = 1200.0f, kAtkSlowMs = 300.0f;
 

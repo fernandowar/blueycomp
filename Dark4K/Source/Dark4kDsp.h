@@ -105,7 +105,9 @@ struct EqVoicing
     }
     double bellQ (double label, bool lmf = false) const { return qMap (label, lmf); }
     double bellQFixed() const { return 0.84; }
-    double shelfQHf() const { return 0.42; }
+    // Q del shelf HF: mas ancho que antes (0.42) y se abre un poco mas cuanto mas ganancia, para que
+    // no sea agresivo con realces grandes: 0.36 (poca ganancia) -> 0.28 (+-15 dB)
+    double shelfQHf (double gainDb = 0.0) const { return 0.36 - 0.08 * std::min (1.0, std::abs (gainDb) / 15.0); }
     double shelfQLf() const { return 0.45; }
     double shelfQ() const { return 0.42; }
     static double hfShelfFreq (double knobHz) { return knobHz * 0.26; }   // 8k -> ~2.07k
