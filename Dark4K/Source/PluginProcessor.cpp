@@ -293,9 +293,11 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     sideHiCoeff = onePole (1500.0f);
     exLp[0] = exLp[1] = sideLo = sideHi = 0.0f;
     gateLevel = 0.0f; gateGainDb = 0.0f; gateHold = 0.0f;
-    gateOpenState = true; gLoEnv = gHiEnv = 1.0f; hiEnvL = hiRefL = redSm = 0.0f;
+    gateOpenState = true; gLoEnv = gHiEnv = 1.0f; hiEnvL = hiRefL = redSm = lowEnvB = lowRefB = lowSlowB = 0.0f;
     gateHp1.highPass (sr, 4000.0, 0.7071); gateHp2.highPass (sr, 4000.0, 0.7071);
-    gateHp1.reset(); gateHp2.reset();
+    gateLp1.lowPass2 (sr, 4000.0, 0.7071); gateLp2.lowPass2 (sr, 4000.0, 0.7071);
+    gateDt1.lowPass2 (sr, 1500.0, 0.7071); gateDt2.lowPass2 (sr, 1500.0, 0.7071);
+    gateHp1.reset(); gateHp2.reset(); gateLp1.reset(); gateLp2.reset(); gateDt1.reset(); gateDt2.reset();
     for (auto* b : { &hpf1, &hpf2, &lpf, &hf, &hmf, &lmf, &lf }) b->reset();
 
     const double ramp = 0.02;
@@ -481,6 +483,9 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float gateRelHi = coefMs (juce::jmax (0.03f, gateRelSec * (1.0f - 0.85f * bleedBlk)));   // los platos se cierran mas rapido
     const float hiAtk = coefMs (0.001f), hiRelC = coefMs (0.040f), redAtk = coefMs (0.005f), redRel = coefMs (0.060f);
     const float hiRefDecay = std::exp (-1.0f / (0.300f * srF));
+    const float lowAtk = coefMs (0.0003f), lowRelC = coefMs (0.012f), lowRefDecay = std::exp (-1.0f / (0.350f * srF));
+    const float redClose = coefMs (0.012f), redOpen = coefMs (0.0004f), lowSlowC = coefMs (0.040f);
+    float gateGrPk = 0.0f;
     const float lvlDecay = std::exp (-1.0f / (0.005f * (float) sampleRate));
     const float holdSamples = 0.02f * (float) sampleRate;
 
@@ -557,21 +562,21 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             float dyn[2] { w[0], w[1] };
 
             // Puerta para baterias (estilo Silencer): THRESHOLD, BLEED y RELEASE.
-            // La banda alta (> 4 kHz: platos) se procesa aparte; el detector solo escucha la banda baja,
-            // asi un golpe de plato no abre la puerta.
+            // La banda alta (> 4 kHz: platos) se procesa aparte; el detector de la puerta solo escucha la banda baja.
             float hiS[2] { 0.0f, 0.0f }, loS[2] { 0.0f, 0.0f };
             float pk = 0.0f, hiPk = 0.0f;
             for (int ch = 0; ch < numCh; ++ch)
             {
                 hiS[ch] = gateHp2.process (ch, gateHp1.process (ch, dyn[ch]));
-                loS[ch] = dyn[ch] - hiS[ch];
-                pk = juce::jmax (pk, std::abs (loS[ch]));
+                loS[ch] = gateLp2.process (ch, gateLp1.process (ch, dyn[ch]));      // Linkwitz-Riley 4: sin fuga de agudos en la banda baja
+                pk = juce::jmax (pk, std::abs (gateDt2.process (ch, gateDt1.process (ch, dyn[ch]))));   // detector: solo cuerpo (< 1.5 kHz), ignora platos
                 hiPk = juce::jmax (hiPk, std::abs (hiS[ch]));
             }
             gateLevel = juce::jmax (pk, gateLevel * lvlDecay);
             const bool gateActive = gateOn || gLoEnv < 0.9995f || gHiEnv < 0.9995f || redSm > 0.02f;
             if (gateActive)
             {
+                // ---- puerta ----
                 const float lvDb = juce::Decibels::gainToDecibels (gateLevel, -120.0f);
                 if (lvDb > gThr) gateOpenState = true; else if (lvDb < gThr - 3.0f) gateOpenState = false;   // histeresis 3 dB
                 if (gateOpenState) gateHold = holdSamples; else if (gateHold > 0.0f) gateHold -= 1.0f;
@@ -580,23 +585,42 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 gLoEnv += (tgt > gLoEnv ? gateAtk : gateRel)   * (tgt - gLoEnv);
                 gHiEnv += (tgt > gHiEnv ? gateAtk : gateRelHi) * (tgt - gHiEnv);
 
-                // Bleed: reduce la dinamica de los agudos (como un Saturn 2 en la banda alta): lo que queda
-                // por debajo del pico reciente de agudos (la cola/resonancia de los platos) se atenua.
+                // ---- BLEED: multibanda solo en agudos (como el Dynamics del Saturn 2) ----
+                // (a) los agudos solo "viven" mientras el cuerpo del golpe (banda baja) sigue sonando:
+                //     cuando el cuerpo cae por debajo de su pico reciente, los agudos se cierran
+                //     -> platos que suenan entre golpes y colas largas se apagan, el ataque pasa entero.
+                // (b) compresion/expansion descendente propia de la banda alta contra su pico reciente.
+                lowEnvB += (pk > lowEnvB ? lowAtk : lowRelC) * (pk - lowEnvB);
+                lowRefB = juce::jmax (lowEnvB, lowRefB * lowRefDecay);
+                const bool onset = lowEnvB > 2.5f * lowSlowB && lowEnvB > 0.25f * lowRefB;           // golpe nuevo: la envolvente salta frente a su promedio lento
+                lowSlowB += lowSlowC * (lowEnvB - lowSlowB);
                 hiEnvL += (hiPk > hiEnvL ? hiAtk : hiRelC) * (hiPk - hiEnvL);
                 hiRefL = juce::jmax (hiEnvL, hiRefL * hiRefDecay);
+
                 float redTarget = 0.0f;
                 const float bleed = juce::jlimit (0.0f, 1.0f, gRng * 0.01f);
-                if (gateOn && bleed > 0.001f && hiRefL > 1.0e-5f)
+                if (gateOn && bleed > 0.001f)
                 {
-                    const float drop = juce::Decibels::gainToDecibels (hiRefL, -120.0f) - juce::Decibels::gainToDecibels (juce::jmax (hiEnvL, 1.0e-6f), -120.0f);
-                    redTarget = juce::jmin (24.0f, bleed * 0.8f * juce::jmax (0.0f, drop - 3.0f));
+                    const float refFloor = juce::Decibels::decibelsToGain (gThr > -69.5f ? gThr : -40.0f);
+                    const float refEff = juce::jmax (lowRefB, refFloor);
+                    const float dropLow = juce::Decibels::gainToDecibels (refEff, -120.0f) - juce::Decibels::gainToDecibels (juce::jmax (lowEnvB, 1.0e-6f), -120.0f);
+                    const float red1 = bleed * 36.0f * juce::jlimit (0.0f, 1.0f, (dropLow - 1.5f) / 9.0f);
+                    const float dropHi = juce::Decibels::gainToDecibels (juce::jmax (hiRefL, 1.0e-6f), -120.0f) - juce::Decibels::gainToDecibels (juce::jmax (hiEnvL, 1.0e-6f), -120.0f);
+                    const float red2 = juce::jmin (30.0f, bleed * 1.2f * juce::jmax (0.0f, dropHi - 2.0f));
+                    redTarget = juce::jmin (40.0f, juce::jmax (red1, red2));
+                    if (onset && lowEnvB > refFloor) redSm = 0.0f;   // inicio de un golpe: agudos abiertos al instante
                 }
-                redSm += (redTarget > redSm ? redAtk : redRel) * (redTarget - redSm);
+                redSm += (redTarget > redSm ? redClose : redOpen) * (redTarget - redSm);
 
                 constexpr float floorG = 0.004f;   // -48 dB con la puerta cerrada
                 const float gLo = floorG + (1.0f - floorG) * gLoEnv;
+                if (gateOn) gateGrPk = juce::jmax (gateGrPk, juce::jmax (redSm, -juce::Decibels::gainToDecibels (gLo, -60.0f)));   // lo que la puerta quita (dB), para el medidor
                 const float gHi = (floorG + (1.0f - floorG) * gHiEnv) * juce::Decibels::decibelsToGain (-redSm);
-                for (int ch = 0; ch < numCh; ++ch) dyn[ch] = loS[ch] * gLo + hiS[ch] * gHi;
+                for (int ch = 0; ch < numCh; ++ch)
+                {
+                    const float o = loS[ch] * gLo + hiS[ch] * gHi;
+                    dyn[ch] = o;
+                }
             }
 
             // Detector enlazado (stereo link)
@@ -669,7 +693,11 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         bump (inPeak[ch], inPk[ch]);
         bump (outPeak[ch], outPk[ch]);
     }
-    gainReductionDb.store (wetMix.getCurrentValue() > 0.5f && dynMix.getCurrentValue() > 0.5f ? peakGr : 0.0f);
+    // Medidor: reduccion del compresor o de la puerta (lo que sea mayor). La de la puerta es la
+    // reduccion real de energia del bloque (incluye la banda de agudos del Bleed).
+    const float gateGr = juce::jlimit (0.0f, 40.0f, gateGrPk);
+    const bool meterOn = wetMix.getCurrentValue() > 0.5f && dynMix.getCurrentValue() > 0.5f;
+    gainReductionDb.store (juce::jmax (meterOn ? peakGr : 0.0f, gateGr));
 }
 
 juce::AudioProcessorEditor* Dark4kAudioProcessor::createEditor()

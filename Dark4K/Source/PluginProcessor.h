@@ -138,8 +138,8 @@ private:
     // Puerta para baterias (estilo Silencer): umbral + Bleed (platos) + release
     float gateLevel = 0, gateGainDb = 0, gateHold = 0;
     bool gateOpenState = true;
-    float gLoEnv = 1.0f, gHiEnv = 1.0f, hiEnvL = 0.0f, hiRefL = 0.0f, redSm = 0.0f;
-    d4k::Biquad gateHp1, gateHp2;   // separa la banda alta (> 4 kHz): platos / bleed
+    float gLoEnv = 1.0f, gHiEnv = 1.0f, hiEnvL = 0.0f, hiRefL = 0.0f, redSm = 0.0f, lowEnvB = 0.0f, lowRefB = 0.0f, lowSlowB = 0.0f;
+    d4k::Biquad gateHp1, gateHp2, gateLp1, gateLp2, gateDt1, gateDt2;   // separa la banda alta (> 4 kHz): platos / bleed
 
     juce::SmoothedValue<float> thresholdDb, makeupGain, inGain, outGain, wetMix, gateThrDb, gateRangeDb;
     juce::SmoothedValue<float> eqMix, dynMix, compMix, soloMute;
