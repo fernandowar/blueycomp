@@ -1,0 +1,49 @@
+name: Windows Dark 4K (manual)
+
+# Solo Windows de Dark 4K, se lanza a mano (Actions -> Run workflow). Windows no entra en el build normal.
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Dark4K (Windows)
+    runs-on: windows-latest
+    env:
+      PNAME: Dark4K-v5.0
+      PVER: 5.0.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S Dark4K -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Instalador Windows (.exe)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          @'
+          [Setup]
+          AppName=Dark 4K
+          AppVersion=${{ env.PVER }}
+          AppPublisher=Dark Shape Studios
+          DefaultDirName={commoncf64}\VST3
+          CreateAppDir=no
+          Uninstallable=no
+          PrivilegesRequired=admin
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir=installer
+          OutputBaseFilename=${{ env.PNAME }}-Windows-Installer
+          Compression=lzma
+          [Files]
+          Source: "build\Dark4K_artefacts\Release\VST3\Dark 4K.vst3\*"; DestDir: "{commoncf64}\VST3\Dark 4K.vst3"; Flags: recursesubdirs ignoreversion
+          '@ | Set-Content -Path installer.iss -Encoding ASCII
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PNAME }}-Windows-Installer
+          path: installer/*
+          if-no-files-found: error
