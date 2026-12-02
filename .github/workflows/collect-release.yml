@@ -1,0 +1,42 @@
+name: Reunir instaladores (manual)
+
+# Junta en un solo Release los instaladores ya compilados de varias corridas.
+# Uso: indicar el tag y, por cada corrida, "RUN_ID:nombre-del-artefacto" separados por coma.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag/nombre del release (ej: instaladores-2026-12-02)"
+        required: true
+      items:
+        description: "Lista RUN_ID:artefacto separada por comas"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar artefactos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          IFS=',' read -ra ITEMS <<< "${{ inputs.items }}"
+          for it in "${ITEMS[@]}"; do
+            id="${it%%:*}"; name="${it#*:}"
+            mkdir -p "tmp/$name"
+            gh run download "$id" -R "${{ github.repository }}" -n "$name" -D "tmp/$name"
+            cp tmp/"$name"/* dist/
+          done
+          ls -la dist
+      - name: Crear Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.tag }}" dist/* -R "${{ github.repository }}" \
+            --title "Instaladores ${{ inputs.tag }}" \
+            --notes "macOS: .pkg (VST3 + AU). Windows: .exe (VST3)." --prerelease
