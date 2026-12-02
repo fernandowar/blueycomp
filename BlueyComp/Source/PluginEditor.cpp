@@ -42,33 +42,72 @@ namespace
 }
 
 //==============================================================================
-void BlueyLookAndFeel::paint1176Knob (juce::Graphics& g, juce::Point<float> c0, float R0, float proportion)
+void BlueyLookAndFeel::paint1176Knob (juce::Graphics& g, juce::Point<float> c, float R, float proportion)
 {
-    // Cuerpo + tapa pre-renderizados (copia fiel del knob del 1176, Version A, sin borde blanco);
-    // solo el anillo indicador se dibuja en vivo porque es lo único que gira.
-    static const juce::Image knobImg = juce::ImageCache::getFromMemory (BlueyFontData::knob1176_png,
-                                                                        BlueyFontData::knob1176_pngSize);
-    constexpr float refR = 150.0f, refCx = 280.0f, refCy = 215.0f;
+    const float pi = juce::MathConstants<float>::pi;
+    const float angle = startAngle + proportion * (endAngle - startAngle);
 
-    const float R = R0 * 0.90f;
-    const juce::Point<float> c (c0.x, c0.y - R0 * 0.10f);
-    const float f = R / refR;
+    // Sombra proyectada
+    juce::Path body;
+    body.addEllipse (c.x - R, c.y - R, R * 2.0f, R * 2.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.55f), (int) (R * 0.4f),
+                      { 0, (int) (R * 0.14f) }).drawForPath (g, body);
 
-    if (knobImg.isValid())
+    // Falda negra
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff38383b), c.x - R * 0.6f, c.y - R * 0.8f,
+                                             juce::Colour (0xff07070a), c.x + R * 0.7f, c.y + R * 0.9f, false));
+    g.fillPath (body);
+
+    // Estrías (knurling)
+    const int ridges = juce::jlimit (40, 96, (int) (R * 1.2f));
+    g.setColour (juce::Colour (0xff55555a).withAlpha (0.55f));
+    for (int i = 0; i < ridges; ++i)
     {
-        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-        g.drawImageTransformed (knobImg, juce::AffineTransform::scale (f).translated (c.x - refCx * f, c.y - refCy * f));
+        const float a = (float) i * 2.0f * pi / (float) ridges;
+        const auto p1 = polar (c, a, R * 0.90f);
+        const auto p2 = polar (c, a, R * 0.995f);
+        g.drawLine (p1.x, p1.y, p2.x, p2.y, juce::jmax (1.0f, R * 0.02f));
     }
 
-    // Anillo indicador negro sobre el aluminio
-    const float angle = startAngle + proportion * (endAngle - startAngle);
-    const float ra  = R * 0.95f * 0.82f;
-    const float rya = ra * 0.94f;
-    const float capCy = c.y - R * 0.24f + R * 0.02f;
-    const juce::Point<float> q (c.x + std::sin (angle) * ra * 0.62f, capCy - std::cos (angle) * rya * 0.62f);
-    const float ro = ra * 0.18f;
-    g.setColour (juce::Colour (0xff0c0c0e));
-    g.drawEllipse (q.x - ro, q.y - ro * 0.94f, ro * 2.0f, ro * 1.88f, juce::jmax (1.2f, ra * 0.034f));
+    // Borde biselado de la tapa
+    const float cr = R * 0.76f;
+    g.setColour (juce::Colour (0xffe3e7ea));
+    g.fillEllipse (c.x - cr - 1.4f, c.y - cr - 1.4f, (cr + 1.4f) * 2.0f, (cr + 1.4f) * 2.0f);
+
+    // Tapa de aluminio cepillado (efecto cónico con cuñas)
+    juce::Path cap;
+    cap.addEllipse (c.x - cr, c.y - cr, cr * 2.0f, cr * 2.0f);
+    g.saveState();
+    g.reduceClipRegion (cap);
+    const int wedges = 96;
+    for (int k = 0; k < wedges; ++k)
+    {
+        const float a0 = (float) k * 2.0f * pi / (float) wedges;
+        const float a1 = a0 + 2.0f * pi / (float) wedges * 1.25f;
+        const float l = 0.5f + 0.5f * std::cos (2.0f * (a0 - 0.55f));
+        const auto col = juce::Colour (0xff7f8e99).interpolatedWith (juce::Colour (0xffeaf2f7), l);
+
+        juce::Path t;
+        t.startNewSubPath (c);
+        t.lineTo (polar (c, a0, cr * 1.08f));
+        t.lineTo (polar (c, a1, cr * 1.08f));
+        t.closeSubPath();
+        g.setColour (col);
+        g.fillPath (t);
+    }
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.16f), c.x - cr * 0.5f, c.y - cr * 0.6f,
+                                             juce::Colours::transparentBlack, c.x + cr * 0.6f, c.y + cr * 0.7f, false));
+    g.fillPath (cap);
+    g.restoreState();
+
+    g.setColour (juce::Colour (0xff2a2e33).withAlpha (0.8f));
+    g.drawEllipse (c.x - cr, c.y - cr, cr * 2.0f, cr * 2.0f, 1.0f);
+
+    // Marcador: anillo negro sobre la tapa
+    const auto m = polar (c, angle, cr * 0.64f);
+    const float rr = R * 0.105f;
+    g.setColour (juce::Colour (0xff0c0c0d));
+    g.drawEllipse (m.x - rr, m.y - rr, rr * 2.0f, rr * 2.0f, juce::jmax (1.5f, R * 0.05f));
 }
 
 void BlueyLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
@@ -273,12 +312,6 @@ void BlueyCompAudioProcessorEditor::drawScrew (juce::Graphics& g, juce::Point<fl
 
 void BlueyCompAudioProcessorEditor::drawBarMeter (juce::Graphics& g)
 {
-    // Etiqueta del botón de bypass (la lámpara roja: encendida = procesando)
-    g.setColour (paleBlue);
-    g.setFont (labelFont (11.0f).withExtraKerningFactor (0.18f));
-    g.drawText ("BYPASS", juce::Rectangle<float> (kBlueCx - 40.0f, 54.0f, 80.0f, 14.0f),
-                juce::Justification::centred, false);
-
     // Título del medidor
     g.setColour (paleBlue);
     g.setFont (labelFont (12.0f).withExtraKerningFactor (0.14f));
