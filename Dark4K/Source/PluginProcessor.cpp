@@ -515,48 +515,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             inPk[ch] = juce::jmax (inPk[ch], std::abs (w[ch]));
         }
 
-        // ---- Filtros y EQ ----
-        float preEq[2] { 0, 0 };
-        for (int ch = 0; ch < numCh; ++ch)
-        {
-            float x = w[ch];
-            if (filtersOn)
-            {
-                if (hpfOn) x = hpf2.process (ch, hpf1.process (ch, x));
-                if (lpfOn) x = lpf.process (ch, x);
-            }
-            preEq[ch] = x;
-            if (eqM > 0.0f)
-            {
-                float y = x;
-                if (lfOn)  y = lf.process (ch, y);
-                if (lmfOn) y = lmf.process (ch, y);
-                if (hmfOn) y = hmf.process (ch, y);
-                if (hfOn)  y = hf.process (ch, y);
-                // Brown: un poco de "grit" (tanh muy suave) en el EQ; Black más limpio
-                if (! black)
-                {
-                    const float k = 0.35f;
-                    y = std::tanh (k * y) / k;
-                }
-                x = x + eqM * (y - x);
-            }
-            w[ch] = x;
-        }
-
-        // nivel por banda (detector del EQ dinamico)
-        {
-            const float mono = numCh > 1 ? 0.5f * (preEq[0] + preEq[1]) : preEq[0];
-            const bool on[4] = { hfOn, hmfOn, lmfOn, lfOn };
-            for (int b = 0; b < 4; ++b)
-                if (on[b])
-                {
-                    const float a = std::abs (dynBp[b].process (0, mono));
-                    dynEnv[b] += (a > dynEnv[b] ? dynAtkCoeff : dynRelCoeff) * (a - dynEnv[b]);
-                }
-        }
-
-        // ---- Dinámica: puerta básica + Dark VCA ----
+        // ---- Puerta (primera en la cadena: antes de filtros, EQ y compresor) ----
         if (dynM > 0.0f)
         {
             float dyn[2] { w[0], w[1] };
@@ -627,6 +586,56 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                     dyn[ch] = o;
                 }
             }
+
+            for (int ch = 0; ch < numCh; ++ch)
+                w[ch] = w[ch] + dynM * (dyn[ch] - w[ch]);
+        }
+
+        // ---- Filtros y EQ ----
+        float preEq[2] { 0, 0 };
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            float x = w[ch];
+            if (filtersOn)
+            {
+                if (hpfOn) x = hpf2.process (ch, hpf1.process (ch, x));
+                if (lpfOn) x = lpf.process (ch, x);
+            }
+            preEq[ch] = x;
+            if (eqM > 0.0f)
+            {
+                float y = x;
+                if (lfOn)  y = lf.process (ch, y);
+                if (lmfOn) y = lmf.process (ch, y);
+                if (hmfOn) y = hmf.process (ch, y);
+                if (hfOn)  y = hf.process (ch, y);
+                // Brown: un poco de "grit" (tanh muy suave) en el EQ; Black más limpio
+                if (! black)
+                {
+                    const float k = 0.35f;
+                    y = std::tanh (k * y) / k;
+                }
+                x = x + eqM * (y - x);
+            }
+            w[ch] = x;
+        }
+
+        // nivel por banda (detector del EQ dinamico)
+        {
+            const float mono = numCh > 1 ? 0.5f * (preEq[0] + preEq[1]) : preEq[0];
+            const bool on[4] = { hfOn, hmfOn, lmfOn, lfOn };
+            for (int b = 0; b < 4; ++b)
+                if (on[b])
+                {
+                    const float a = std::abs (dynBp[b].process (0, mono));
+                    dynEnv[b] += (a > dynEnv[b] ? dynAtkCoeff : dynRelCoeff) * (a - dynEnv[b]);
+                }
+        }
+
+        // ---- Dinámica: Dark VCA (la puerta va antes, al inicio de la cadena) ----
+        if (dynM > 0.0f)
+        {
+            float dyn[2] { w[0], w[1] };
 
             // Detector enlazado (stereo link)
             float peak = 0.0f;

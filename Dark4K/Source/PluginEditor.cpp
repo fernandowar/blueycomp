@@ -325,8 +325,26 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
                         { 3, "3" }, { 6, "6" }, { 9, "9" }, { 12, "12" }, { 15, "+15" } };
     const M qMarks { { 3.0, "3" }, { 2.5, "" }, { 2.0, "2" }, { 1.75, "" }, { 1.5, "1.5" }, { 1.25, "" }, { 1.0, "1" }, { 0.75, "" }, { 0.5, ".5" } };
 
-    addKnob ("hpf", "", "Hz", white, 16.0, { { 16, "OUT" }, { 20, "20" }, { 70, "70" }, { 120, "120" }, { 200, "200" }, { 300, "300" }, { 350, "350" } });
-    addKnob ("lpf", "", "kHz", white, 22000.0, { { 3000, "3" }, { 3500, "3.5" }, { 4000, "4" }, { 5000, "5" }, { 8000, "8" }, { 12000, "12" }, { 22000, "OUT" } });
+    auto& hpfKnob = addKnob ("hpf", "", "Hz", white, 16.0, { { 16, "OUT" }, { 20, "20" }, { 70, "70" }, { 120, "120" }, { 200, "200" }, { 300, "300" }, { 350, "350" } });
+    auto& lpfKnob = addKnob ("lpf", "", "kHz", white, 22000.0, { { 3000, "3" }, { 3500, "3.5" }, { 4000, "4" }, { 5000, "5" }, { 8000, "8" }, { 12000, "12" }, { 22000, "OUT" } });
+    // los filtros se activan solos (IN) cuando el usuario saca la perilla de la posicion OUT
+    auto autoFiltIn = [this] (juce::Slider& sl, bool isHp)
+    {
+        sl.onValueChange = [this, &sl, isHp]
+        {
+            if (! sl.isMouseOverOrDragging()) return;   // solo movimientos del usuario (no automatizacion ni presets)
+            const bool away = isHp ? sl.getValue() > 16.5 : sl.getValue() < 21900.0;
+            auto* p = processor.apvts.getParameter ("filtin");
+            if (away && p != nullptr && p->getValue() < 0.5f)
+            {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost (1.0f);
+                p->endChangeGesture();
+            }
+        };
+    };
+    autoFiltIn (hpfKnob.slider, true);
+    autoFiltIn (lpfKnob.slider, false);
     addKnob ("hfg", "", "dB", red, 0.0, gainMarks);
     addKnob ("hff", "", "kHz", red, 8000.0, { { 1500, "1.5" }, { 2000, "2" }, { 5000, "5" }, { 8000, "8" }, { 10000, "10" }, { 14000, "14" }, { 16000, "16" } });
     addKnob ("hmfg", "", "dB", green, 0.0, gainMarks);
@@ -1080,6 +1098,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.9", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v5.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

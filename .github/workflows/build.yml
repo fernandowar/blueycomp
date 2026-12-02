@@ -4,16 +4,16 @@ on:
   push:
   workflow_dispatch:
 
-# Version de Dark 4K: al subir (2.1 -> 2.2 -> 2.3 -> 2.4 -> 2.5 -> 2.6 -> 2.7 -> 2.8 -> 2.9 -> 3.0 -> 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.5 -> 3.6 -> 3.7 -> 3.8 -> 3.9 -> 4.0 -> 4.1 -> 4.2) cambiar "4.2"/"4.9.0" en este archivo,
-# en Dark4K/CMakeLists.txt y en el texto "v4.9" de Dark4K/Source/PluginEditor.cpp
+# Version de Dark 4K: al subir (2.1 -> 2.2 -> 2.3 -> 2.4 -> 2.5 -> 2.6 -> 2.7 -> 2.8 -> 2.9 -> 3.0 -> 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.5 -> 3.6 -> 3.7 -> 3.8 -> 3.9 -> 4.0 -> 4.1 -> 4.2) cambiar "4.2"/"5.0.0" en este archivo,
+# en Dark4K/CMakeLists.txt y en el texto "v5.0" de Dark4K/Source/PluginEditor.cpp
 
 jobs:
   build:
     name: ${{ matrix.project }} (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     env:
-      PNAME: ${{ matrix.project == 'Dark4K' && format('Dark4K-v{0}', '4.9') || matrix.project }}
-      PVER: ${{ matrix.project == 'Dark4K' && '4.9.0' || '1.0.0' }}
+      PNAME: ${{ matrix.project == 'Dark4K' && format('Dark4K-v{0}', '5.0') || matrix.project }}
+      PVER: ${{ matrix.project == 'Dark4K' && '5.0.0' || '1.0.0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -145,11 +145,11 @@ jobs:
           EOF
           chmod +x scripts/postinstall
           pkgbuild --root pkgroot --scripts scripts \
-            --identifier com.darkshapestudios.all-plugins --version 4.9.0 \
-            --install-location / installer/DarkShape-Plugins-v4.9-macOS-Installer.pkg
+            --identifier com.darkshapestudios.all-plugins --version 5.0.0 \
+            --install-location / installer/DarkShape-Plugins-v5.0-macOS-Installer.pkg
       - uses: actions/upload-artifact@v4
         with:
-          name: DarkShape-Plugins-v4.9-macOS-Installer
+          name: DarkShape-Plugins-v5.0-macOS-Installer
           path: installer/*
 
   release:
