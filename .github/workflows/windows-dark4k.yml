@@ -1,21 +1,28 @@
-name: Windows Dark 4K (manual)
+name: Windows plugin (manual)
 
 # Solo Windows de Dark 4K, se lanza a mano (Actions -> Run workflow). Windows no entra en el build normal.
 on:
   workflow_dispatch:
+    inputs:
+      project:
+        description: "Carpeta del plugin (Dark4K, DarkVCA, BlueyComp, DarkLimiter, DarkLevel, DarkTransformer)"
+        default: "Dark4K"
+      product:
+        description: "Nombre del producto (Dark 4K, Dark VCA, Bluey Comp, Dark Limiter, Dark Level, Dark Transformer)"
+        default: "Dark 4K"
 
 jobs:
   windows:
-    name: Dark4K (Windows)
+    name: ${{ inputs.project }} (Windows)
     runs-on: windows-latest
     env:
-      PNAME: Dark4K-v5.0
-      PVER: 5.0.0
+      PNAME: ${{ inputs.project == 'Dark4K' && 'Dark4K-v5.0' || inputs.project }}
+      PVER: ${{ inputs.project == 'Dark4K' && '5.0.0' || '1.0.0' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Configure
-        run: cmake -S Dark4K -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S ${{ inputs.project }} -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -26,7 +33,7 @@ jobs:
           choco install innosetup -y --no-progress
           @'
           [Setup]
-          AppName=Dark 4K
+          AppName=${{ inputs.product }}
           AppVersion=${{ env.PVER }}
           AppPublisher=Dark Shape Studios
           DefaultDirName={commoncf64}\VST3
@@ -38,7 +45,7 @@ jobs:
           OutputBaseFilename=${{ env.PNAME }}-Windows-Installer
           Compression=lzma
           [Files]
-          Source: "build\Dark4K_artefacts\Release\VST3\Dark 4K.vst3\*"; DestDir: "{commoncf64}\VST3\Dark 4K.vst3"; Flags: recursesubdirs ignoreversion
+          Source: "build\${{ inputs.project }}_artefacts\Release\VST3\${{ inputs.product }}.vst3\*"; DestDir: "{commoncf64}\VST3\${{ inputs.product }}.vst3"; Flags: recursesubdirs ignoreversion
           '@ | Set-Content -Path installer.iss -Encoding ASCII
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
 
