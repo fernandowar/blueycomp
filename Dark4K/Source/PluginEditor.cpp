@@ -679,6 +679,8 @@ void Dark4kAudioProcessorEditor::timerCallback()
     }
     const float gr = processor.gainReductionDb.load();
     grSmoothed += (gr > grSmoothed ? 0.5f : 0.12f) * (gr - grSmoothed);
+    const float ggr = processor.gateReductionDb.load();
+    gateGrSmoothed += (ggr > gateGrSmoothed ? 0.6f : 0.10f) * (ggr - gateGrSmoothed);
 
     // repintado parcial: los knobs (costosos) solo se redibujan cuando se mueven
     repaint (inMeterBox.expanded (6.0f, 50.0f).getSmallestIntegerContainer());
@@ -819,8 +821,16 @@ void Dark4kAudioProcessorEditor::drawLadder (juce::Graphics& g, juce::Rectangle<
     {
         const float y = box.getY() + 11.0f + step * (float) i;
         const float gx = box.getX() + 14.0f, rx = box.getRight() - 14.0f;
-        g.setColour (juce::Colour (0xff3ddc6a).withAlpha (0.25f)); g.fillEllipse (gx - 6.0f, y - 6.0f, 12.0f, 12.0f);
-        g.setColour (juce::Colour (0xff3ddc6a)); g.fillEllipse (gx - 3.5f, y - 3.5f, 7.0f, 7.0f);
+        // izquierda (verde) = reduccion del GATE; derecha (amarillo/rojo) = reduccion del COMPRESOR
+        {
+            const float glo = i == 4 ? 0.0f : (float) rows[i + 1].db;
+            const float gfr = juce::jlimit (0.0f, 1.0f, (gateGrSmoothed - glo) / ((float) rows[i].db - glo));
+            const bool glit = gateGrSmoothed >= (float) rows[i].db * 0.999f;
+            const auto gc = juce::Colour (0xff3ddc6a);
+            if (glit) { g.setColour (gc.withAlpha (0.35f)); g.fillEllipse (gx - 7.0f, y - 7.0f, 14.0f, 14.0f); }
+            g.setColour (gc.withMultipliedBrightness (glit ? 1.0f : 0.2f + 0.6f * gfr));
+            g.fillEllipse (gx - 3.5f, y - 3.5f, 7.0f, 7.0f);
+        }
         g.setColour (juce::Colour (0xffc3c6cd));
         g.setFont (numberFont (12.0f));
         g.drawText (juce::String (rows[i].db), juce::Rectangle<float> (box.getCentreX() - 14.0f, y - 7.0f, 28.0f, 14.0f), juce::Justification::centred, false);
@@ -1070,6 +1080,6 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v4.8", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v4.9", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }

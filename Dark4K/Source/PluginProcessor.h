@@ -47,7 +47,8 @@ public:
     // Medidores (pico lineal acumulado desde la última lectura de la interfaz) y GR
     std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } };
     std::atomic<float> outPeak[2] { { 0.0f }, { 0.0f } };
-    std::atomic<float> gainReductionDb { 0.0f };
+    std::atomic<float> gainReductionDb { 0.0f };   // solo compresor
+    std::atomic<float> gateReductionDb { 0.0f };   // solo gate (medidor verde)
 
     // Número de canal (1..64): define las tolerancias de este "canal de consola"
     int getChannel() const { return channel.load(); }
@@ -138,7 +139,7 @@ private:
     // Puerta para baterias (estilo Silencer): umbral + Bleed (platos) + release
     float gateLevel = 0, gateGainDb = 0, gateHold = 0;
     bool gateOpenState = true;
-    float gLoEnv = 1.0f, gHiEnv = 1.0f, hiEnvL = 0.0f, hiRefL = 0.0f, redSm = 0.0f, lowEnvB = 0.0f, lowRefB = 0.0f, lowSlowB = 0.0f;
+    float gLoEnv = 1.0f, gHiEnv = 1.0f, hiEnvL = 0.0f, hiRefL = 0.0f, redSm = 0.0f, lowEnvB = 0.0f, lowRefB = 0.0f, lowSlowB = 0.0f, tSinceHit = 1.0e6f;
     d4k::Biquad gateHp1, gateHp2, gateLp1, gateLp2, gateDt1, gateDt2;   // separa la banda alta (> 4 kHz): platos / bleed
 
     juce::SmoothedValue<float> thresholdDb, makeupGain, inGain, outGain, wetMix, gateThrDb, gateRangeDb;

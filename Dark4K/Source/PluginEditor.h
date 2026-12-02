@@ -117,7 +117,7 @@ private:
     juce::Image texture;
     float inLvl[2] { -100, -100 }, outLvl[2] { -100, -100 }, inHold[2] { -100, -100 }, outHold[2] { -100, -100 };
     int holdAge[4] { 0, 0, 0, 0 };
-    float grSmoothed = 0.0f;
+    float grSmoothed = 0.0f, gateGrSmoothed = 0.0f;
     float clipAge[4] { 0, 0, 0, 0 };
 
     juce::Rectangle<float> inMeterBox, outMeterBox, ladderBox, chDisplay, eqScreen;
