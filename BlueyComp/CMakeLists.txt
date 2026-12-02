@@ -47,7 +47,8 @@ juce_add_binary_data(BlueyFonts
     SOURCES
         Fonts/Michroma.ttf
         Fonts/BarlowSemiBold.ttf
-        Fonts/BarlowMedium.ttf)
+        Fonts/BarlowMedium.ttf
+        Resources/knob1176.png)
 
 target_sources(BlueyComp PRIVATE
     Source/PluginProcessor.cpp
