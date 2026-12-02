@@ -1,8 +1,5 @@
 #include "PluginEditor.h"
 #include "DarkVcaFonts.h"
-#include <map>
-#include <vector>
-#include <algorithm>
 
 using namespace SslColours;
 
@@ -41,222 +38,125 @@ namespace
 }
 
 //==============================================================================
-//==============================================================================
-// Perilla "cromo": tapa negra mate plana, aro biselado, faldon troncoconico con
-// facetas suaves y brillo cepillado. El cuerpo (sin indicador) se dibuja una vez en
-// una imagen (cache por tamano) y en cada repintado solo se agrega el indicador.
-namespace
-{
-    constexpr float kLight = -2.35619449f;   // luz desde arriba a la izquierda (-135 grados, coordenadas de pantalla)
-
-    float sstep (float e0, float e1, float x)
-    {
-        const float t = juce::jlimit (0.0f, 1.0f, (x - e0) / (e1 - e0));
-        return t * t * (3.0f - 2.0f * t);
-    }
-
-    struct KnobGeo
-    {
-        float R, rt, cr, rb, h, ryt, ryb;
-        juce::Point<float> cc, cb;
-        explicit KnobGeo (float radius)
-            : R (radius), rt (radius * 0.855f), cr (radius * 0.78f), rb (radius), h (radius * 0.48f),
-              ryt (radius * 0.855f * 0.98f), ryb (radius * 0.93f)
-        {
-            cc = { 0.0f, -radius * 0.26f };
-            cb = { cc.x, cc.y + h };
-        }
-    };
-
-    constexpr int kFlutes = 18;
-    constexpr float kLobe = 0.006f, kTilt = 0.30f, kGroove = 0.12f, kSpec = 0.14f, kAniso = 0.90f;
-    constexpr float kBase = 150.0f, kAmp = 88.0f, kRim = 176.0f, kRimAmp = 80.0f;
-
-    juce::Point<float> ringPt (const KnobGeo& k, float u, float ph)
-    {
-        float t = std::fmod (ph * (float) kFlutes / juce::MathConstants<float>::twoPi, 1.0f);
-        if (t < 0.0f) t += 1.0f;
-        const float mod = kLobe * sstep (0.15f, 1.0f, u) * (-(0.5f + 0.5f * std::cos (juce::MathConstants<float>::twoPi * t)));
-        const float r  = (k.rt + (k.rb - k.rt) * u) * (1.0f + mod);
-        const float ry = (k.ryt + (k.ryb - k.ryt) * u) * (1.0f + mod);
-        return { k.cc.x + std::cos (ph) * r, k.cc.y + k.h * u + std::sin (ph) * ry };
-    }
-
-    void addQuad (juce::Path& p, const KnobGeo& k, float ph0, float ph1, float u0, float u1, int m, float S, juce::Point<float> o)
-    {
-        auto tr = [&] (juce::Point<float> q) { return juce::Point<float> ((q.x + o.x) * S, (q.y + o.y) * S); };
-        for (int i = 0; i <= m; ++i)
-        {
-            const auto q = tr (ringPt (k, u0, ph0 + (ph1 - ph0) * (float) i / (float) m));
-            if (i == 0) p.startNewSubPath (q); else p.lineTo (q);
-        }
-        for (int i = 0; i <= m; ++i) p.lineTo (tr (ringPt (k, u1, ph1 - (ph1 - ph0) * (float) i / (float) m)));
-        p.closeSubPath();
-    }
-
-    juce::Image buildKnobBase (float R, int S)
-    {
-        const KnobGeo k (R);
-        const int side = (int) std::ceil (R * 3.2f) * S;
-        juce::Image img (juce::Image::ARGB, side, side, true);
-        juce::Graphics g (img);
-        const float Sf = (float) S;
-        const juce::Point<float> o ((float) side / Sf * 0.5f, (float) side / Sf * 0.5f);   // origen (centro de la perilla) en unidades de diseno
-        auto X = [&] (float x) { return (x + o.x) * Sf; };
-        auto Y = [&] (float y) { return (y + o.y) * Sf; };
-        auto ell = [&] (juce::Point<float> c, float rx, float ry)
-        {
-            juce::Path p; p.addEllipse (X (c.x - rx), Y (c.y - ry), rx * 2.0f * Sf, ry * 2.0f * Sf); return p;
-        };
-
-        // ---- sombras proyectadas
-        {
-            auto p = ell ({ k.cb.x, k.cb.y }, k.rb * 1.02f, k.ryb * 0.98f);
-            juce::DropShadow (juce::Colours::black.withAlpha (0.90f), (int) (R * 0.40f * Sf), { (int) (R * 0.04f * Sf), (int) (R * 0.11f * Sf) }).drawForPath (g, p);
-            juce::DropShadow (juce::Colours::black, (int) (R * 0.07f * Sf), { 0, (int) (R * 0.03f * Sf) }).drawForPath (g, ell ({ k.cb.x, k.cb.y }, k.rb, k.ryb * 0.99f));
-        }
-
-        // ---- faldon con facetas (de atras hacia adelante)
-        juce::Random rng (11);
-        float fj[kFlutes];
-        for (auto& v : fj) v = (rng.nextFloat() - 0.5f) * 10.0f;
-        constexpr int NC = 10, NB = 40;
-        struct Col { int f, c; float key; };
-        std::vector<Col> cols;
-        for (int f = 0; f < kFlutes; ++f)
-            for (int c = 0; c < NC; ++c)
-                cols.push_back ({ f, c, std::sin ((((float) f + ((float) c + 0.5f) / (float) NC) * juce::MathConstants<float>::twoPi / (float) kFlutes)) });
-        std::sort (cols.begin(), cols.end(), [] (const Col& a, const Col& b) { return a.key < b.key; });
-        const float tp = juce::MathConstants<float>::twoPi;
-        for (auto& cl : cols)
-        {
-            const float t0 = (float) cl.c / NC, t1 = (float) (cl.c + 1) / NC, tm = (t0 + t1) * 0.5f;
-            const float ph0 = ((float) cl.f + t0) * tp / (float) kFlutes, ph1 = ((float) cl.f + t1) * tp / (float) kFlutes, mid = (ph0 + ph1) * 0.5f;
-            for (int j = 0; j < NB; ++j)
-            {
-                const float u0 = (float) j / NB, u1 = (float) (j + 1) / NB, um = (u0 + u1) * 0.5f;
-                const float fw = sstep (0.06f, 0.26f, um);
-                const float tilt = kTilt * fw * std::sin (tp * tm);
-                const float lam = std::cos (mid + tilt - kLight);
-                const float base = kBase + kAmp * lam + fj[cl.f] * fw;
-                const float groove = 1.0f - kGroove * fw * std::exp (-std::pow (std::min (tm, 1.0f - tm) / 0.13f, 2.0f));
-                float prof = 1.14f - 0.30f * um + 0.15f * std::exp (-std::pow ((um - 0.10f) / 0.08f, 2.0f)) - 0.07f * std::exp (-std::pow ((um - 0.88f) / 0.12f, 2.0f));
-                const float an = 0.5f + 0.5f * std::cos (2.0f * (mid - kLight));
-                prof *= 1.0f + kAniso * (an - 0.5f) * 2.0f * (1.0f - 0.4f * um);
-                const float spec = 1.0f + kSpec * fw * std::pow (std::max (0.0f, std::sin (tp * tm + 0.7f)), 2.0f) * std::max (0.0f, lam);
-                const float v = juce::jlimit (30.0f, 244.0f, base * prof * groove * spec - 8.0f * std::max (0.0f, std::sin (mid)));
-                juce::Path q;
-                addQuad (q, k, ph0, ph1, u0, std::min (1.0f, u1 + 0.012f), 2, Sf, o);
-                g.setColour (juce::Colour ((juce::uint8) v, (juce::uint8) v, (juce::uint8) std::min (255.0f, v + 1.0f)));
-                g.fillPath (q);
-            }
-        }
-
-        // ---- sombreado hacia la base (recortado al faldon) y contorno inferior
-        {
-            juce::Path clip;
-            for (int i = 0; i < 2 * kFlutes; ++i)
-                addQuad (clip, k, (float) i * tp * 0.5f / (float) kFlutes, (float) (i + 1) * tp * 0.5f / (float) kFlutes, 0.0f, 1.0f, 6, Sf, o);
-            juce::Graphics::ScopedSaveState ss (g);
-            g.reduceClipRegion (juce::Rectangle<int> (0, 0, side, side));
-            g.getInternalContext().clipToPath (clip, {});
-            const float y0 = Y (k.cc.y + k.ryt * 0.6f), y1 = Y (k.cb.y + k.ryb);
-            juce::ColourGradient cg (juce::Colours::transparentBlack, 0.0f, y0, juce::Colours::black.withAlpha (55.0f / 255.0f), 0.0f, y1, false);
-            for (int i = 1; i < 12; ++i) { const float t = (float) i / 12.0f; cg.addColour (t, juce::Colours::black.withAlpha (std::pow (t, 1.8f) * 55.0f / 255.0f)); }
-            g.setGradientFill (cg);
-            g.fillRect (0.0f, y0, (float) side, y1 - y0);
-        }
-        {
-            juce::Path edge;
-            for (int a = 0; a <= 180; ++a)
-            {
-                const auto q = ringPt (k, 1.0f, juce::degreesToRadians ((float) a));
-                if (a == 0) edge.startNewSubPath (X (q.x), Y (q.y)); else edge.lineTo (X (q.x), Y (q.y));
-            }
-            g.setColour (juce::Colours::black.withAlpha (0.47f));
-            g.strokePath (edge, juce::PathStrokeType (1.3f * Sf));
-        }
-
-        // ---- aro biselado superior
-        {
-            constexpr int segs = 120;
-            for (int s = 0; s < segs; ++s)
-            {
-                const float ph0 = (float) s * tp / segs, ph1 = (float) (s + 1) * tp / segs, mid = (ph0 + ph1) * 0.5f;
-                const float lam = 0.5f + 0.5f * std::cos (mid - kLight);
-                const float v = kRim + kRimAmp * lam;
-                const float ci = k.cr * 1.012f;
-                juce::Path q;
-                q.startNewSubPath (X (k.cc.x + std::cos (ph0) * ci), Y (k.cc.y + std::sin (ph0) * ci));
-                q.lineTo (X (k.cc.x + std::cos (ph1) * ci), Y (k.cc.y + std::sin (ph1) * ci));
-                q.lineTo (X (k.cc.x + std::cos (ph1) * k.rt), Y (k.cc.y + std::sin (ph1) * k.ryt));
-                q.lineTo (X (k.cc.x + std::cos (ph0) * k.rt), Y (k.cc.y + std::sin (ph0) * k.ryt));
-                q.closeSubPath();
-                const auto c8 = (juce::uint8) juce::jlimit (0.0f, 255.0f, v);
-                g.setColour (juce::Colour (c8, c8, (juce::uint8) juce::jmin (255, c8 + 2)));
-                g.fillPath (q);
-            }
-            g.setColour (juce::Colour (30, 30, 32).withAlpha (0.35f));
-            g.strokePath (ell (k.cc, k.rt, k.ryt), juce::PathStrokeType (0.8f * Sf));
-            g.setColour (juce::Colour (40, 40, 42));
-            g.fillPath (ell (k.cc, k.cr, k.cr));
-        }
-
-        // ---- tapa negra mate plana
-        {
-            const float cr2 = k.cr * 0.975f;
-            juce::ColourGradient cg (juce::Colour (51, 51, 53), 0.0f, Y (k.cc.y - cr2), juce::Colour (40, 40, 43), 0.0f, Y (k.cc.y + cr2), false);
-            g.setGradientFill (cg);
-            g.fillPath (ell (k.cc, cr2, cr2));
-            g.setColour (juce::Colours::black.withAlpha (0.27f));
-            g.strokePath (ell (k.cc, cr2, cr2), juce::PathStrokeType (0.7f * Sf));
-        }
-
-        // suavizado leve (bordes y facetas menos duros)
-        juce::ImageConvolutionKernel blur (7);
-        blur.createGaussianBlur (0.55f * Sf);
-        const juce::Image src = img.createCopy();
-        blur.applyToImage (img, src, img.getBounds());
-        return img;
-    }
-}
-
 void SslLookAndFeel::paintKnob (juce::Graphics& g, juce::Point<float> c, float R, float proportion)
 {
-    constexpr int S = 3;
-    static std::map<int, juce::Image> cache;
-    const int key = (int) std::lround (R * 4.0f);
-    auto it = cache.find (key);
-    if (it == cache.end()) it = cache.emplace (key, buildKnobBase (R, S)).first;
-    const auto& img = it->second;
+    // Cilindro visto desde arriba/adelante: tapa mate de color con aro plateado,
+    // cuerpo de aluminio estriado debajo, base negra. Indicador blanco grueso y plano.
+    const float angle = startAngle + proportion * (endAngle - startAngle);
+    const juce::Colour capCol { 0xffb4b7be };   // tapa plateada (igual que el Dark 4K)
+    const bool coloured = false;
 
-    const float sideUnits = (float) img.getWidth() / (float) S;
-    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-    g.drawImage (img, juce::Rectangle<float> (c.x - sideUnits * 0.5f, c.y - sideUnits * 0.5f, sideUnits, sideUnits));
+    const float cr = R * 0.80f;                       // radio de la tapa
+    const float h  = R * 0.26f;                       // altura visible del cuerpo
+    const juce::Point<float> cc (c.x, c.y - R * 0.12f);   // centro de la tapa
+    const float botY = cc.y + h;
 
-    // indicador: barra gris clara plana con muesca negra en la punta
-    const KnobGeo k (R);
-    const juce::Point<float> cc (c.x + k.cc.x, c.y + k.cc.y);
-    const float a = startAngle + proportion * (endAngle - startAngle);
-    const float cr2 = k.cr * 0.975f, pw = k.cr * 0.105f;
-    const auto xf = juce::AffineTransform::rotation (a, cc.x, cc.y);
-    juce::Path bar;
-    bar.addRectangle (cc.x - pw * 0.5f, cc.y - cr2 * 0.985f, pw, cr2 * 0.985f);
-    g.setColour (juce::Colour (206, 206, 208));
-    g.fillPath (bar, xf);
-    juce::Path notch;
-    notch.addRectangle (cc.x - pw * 0.3f, cc.y - cr2 * 1.03f, pw * 0.6f, cr2 * 0.045f);
-    g.setColour (juce::Colour (8, 8, 9));
-    g.fillPath (notch, xf);
+    // sombra proyectada sobre la chapa
+    juce::Path shadowP;
+    shadowP.addEllipse (cc.x - cr, botY - cr, cr * 2.0f, cr * 2.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.65f), (int) (R * 0.45f), { (int) (R * 0.10f), (int) (R * 0.18f) }).drawForPath (g, shadowP);
+
+    // base negra
+    g.setColour (juce::Colour (0xff050506));
+    g.fillEllipse (cc.x - cr * 1.0f, botY - cr * 0.98f + R * 0.05f, cr * 2.0f, cr * 2.0f);
+
+    // cuerpo: rectangulo + elipse inferior, relleno cilindrico
+    juce::Path body;
+    body.addEllipse (cc.x - cr, botY - cr, cr * 2.0f, cr * 2.0f);
+    body.addRectangle (cc.x - cr, cc.y, cr * 2.0f, h);
+    {
+        juce::ColourGradient cg (juce::Colour (0xff3a3c40), cc.x - cr, 0.0f, juce::Colour (0xff3a3c40), cc.x + cr, 0.0f, false);
+        cg.addColour (0.18, juce::Colour (0xffd0d2d4));
+        cg.addColour (0.42, juce::Colour (0xff9a9c9e));
+        cg.addColour (0.75, juce::Colour (0xff6c6e72));
+        g.setGradientFill (cg);
+        g.fillPath (body);
+    }
+    // estrias verticales (solo en la franja visible del cuerpo)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path vis;
+        vis.addRectangle (cc.x - cr, cc.y, cr * 2.0f, h + cr);
+        juce::Path clipP;
+        clipP.addEllipse (cc.x - cr, botY - cr, cr * 2.0f, cr * 2.0f);
+        clipP.addRectangle (cc.x - cr, cc.y, cr * 2.0f, h);
+        g.reduceClipRegion (juce::Rectangle<int> ((int) (cc.x - cr), (int) cc.y, (int) (cr * 2.0f) + 1, (int) h + 2));
+        // estrias del cuerpo: giran junto con la perilla (la textura/sombra del cilindro se desplaza con el angulo)
+        {
+            constexpr int nFlutes = 21;
+            const float twoPi = juce::MathConstants<float>::twoPi;
+            const float step = twoPi / (float) nFlutes;
+            for (int i = 0; i < nFlutes; ++i)
+            {
+                float th = std::fmod ((float) i * step + angle, twoPi);
+                if (th > juce::MathConstants<float>::pi) th -= twoPi;
+                const float front = std::cos (th);                 // 1 = de frente, 0 = en el borde
+                if (front < 0.02f) continue;
+                const float x = cc.x + std::sin (th) * cr;
+                const float x2 = cc.x + std::sin (th + step) * cr;
+                if ((i & 1) == 0 && std::cos (th + step) > 0.0f)  // banda alterna mas oscura (relieve del moleteado)
+                {
+                    g.setColour (juce::Colours::black.withAlpha (0.10f * front));
+                    g.fillRect (juce::Rectangle<float> (x, cc.y, x2 - x, h + R * 0.2f));
+                }
+                g.setColour (juce::Colours::black.withAlpha (0.22f * front));
+                g.drawLine (x, cc.y, x, cc.y + h + R * 0.2f, 1.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.15f * front));
+                g.drawLine (x + 1.2f, cc.y, x + 1.2f, cc.y + h + R * 0.2f, 1.0f);
+            }
+        }
+        // linea negra de referencia (visible cuando el indicador apunta hacia el frente)
+        const float front = -std::cos (angle);
+        if (front > 0.05f)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.85f * front));
+            const float x = cc.x + std::sin (angle) * cr;
+            g.drawLine (x, cc.y, x, cc.y + h + R * 0.3f, juce::jmax (1.4f, R * 0.07f));
+        }
+    }
+    // oscurecer el borde inferior del cuerpo
+    {
+        juce::ColourGradient dg (juce::Colours::transparentBlack, 0.0f, botY - R * 0.1f,
+                                 juce::Colours::black.withAlpha (0.55f), 0.0f, botY + cr * 0.55f, false);
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path lower;
+        lower.addEllipse (cc.x - cr, botY - cr, cr * 2.0f, cr * 2.0f);
+        g.reduceClipRegion (juce::Rectangle<int> ((int) (cc.x - cr) - 1, (int) botY, (int) (cr * 2.0f) + 2, (int) (cr + 2.0f)));
+        g.setGradientFill (dg);
+        g.fillPath (lower);
+    }
+
+    // aro plateado de la tapa
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff2f3f4), cc.x - cr, cc.y - cr,
+                                             juce::Colour (0xff8d9094), cc.x + cr, cc.y + cr, false));
+    g.fillEllipse (cc.x - cr, cc.y - cr, cr * 2.0f, cr * 2.0f);
+
+    // tapa mate plana
+    const float fr = cr * 0.92f;
+    const juce::Colour top = capCol.interpolatedWith (juce::Colours::white, coloured ? 0.08f : 0.10f);
+    const juce::Colour bot = capCol.interpolatedWith (juce::Colours::black, coloured ? 0.20f : 0.12f);
+    g.setGradientFill (juce::ColourGradient (top, cc.x, cc.y - fr, bot, cc.x, cc.y + fr, false));
+    g.fillEllipse (cc.x - fr, cc.y - fr, fr * 2.0f, fr * 2.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.drawEllipse (cc.x - fr, cc.y - fr, fr * 2.0f, fr * 2.0f, 0.8f);
+
+    // indicador: barra plana gruesa, del centro al borde
+    const float pw = juce::jmax (2.6f, R * 0.13f);
+    juce::Path ptr;
+    ptr.addRectangle (-pw * 0.5f, -fr * 0.97f, pw, fr * 0.97f - fr * 0.10f);
+    const auto xf = juce::AffineTransform::rotation (angle).translated (cc);
+    g.setColour (juce::Colours::black.withAlpha (0.30f));
+    g.fillPath (ptr, xf.translated (0.0f, R * 0.03f));
+    g.setColour (coloured ? juce::Colour (0xfff2f2f2) : juce::Colour (0xff111214));
+    g.fillPath (ptr, xf);
 }
 
 void SslLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                                       float sliderPos, float, float, juce::Slider& s)
+                                       float sliderPos, float, float, juce::Slider&)
 {
     const float size = (float) juce::jmin (width, height);
     const juce::Point<float> c ((float) x + (float) width * 0.5f, (float) y + (float) height * 0.5f);
-    const float R = (float) s.getProperties().getWithDefault ("knobR", size * 0.5f);
-    paintKnob (g, c, R, sliderPos);
+    paintKnob (g, c, size * 0.5f, sliderPos);
 }
 
 //==============================================================================
@@ -321,7 +221,7 @@ DarkVcaAudioProcessorEditor::DarkVcaAudioProcessorEditor (DarkVcaAudioProcessor&
                             btnIn.setToggleState (v < 0.5f, juce::dontSendNotification);
                         })
 {
-    auto setupKnob = [this] (juce::Slider& s, double resetValue)
+    auto setupKnob = [this] (juce::Slider& s, double resetValue, int mouseSens)
     {
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -329,6 +229,7 @@ DarkVcaAudioProcessorEditor::DarkVcaAudioProcessorEditor (DarkVcaAudioProcessor&
         s.setDoubleClickReturnValue (true, resetValue);
         s.setLookAndFeel (&laf);
         s.setPopupDisplayEnabled (true, true, this);
+        s.setMouseDragSensitivity (mouseSens);
         // maximo 3 digitos: -10, 0.3, 12.5 (nunca -10.0000000435)
         s.textFromValueFunction = [] (double v)
         {
@@ -341,12 +242,9 @@ DarkVcaAudioProcessorEditor::DarkVcaAudioProcessorEditor (DarkVcaAudioProcessor&
         s.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue(); };
         addAndMakeVisible (s);
     };
-    setupKnob (thresholdKnob, -10.0);
-    thresholdKnob.getProperties().set ("knobR", 82.0f);
-    setupKnob (attackKnob, 3.0);
-    attackKnob.getProperties().set ("knobR", 50.0f);
-    setupKnob (makeupKnob, 0.0);
-    makeupKnob.getProperties().set ("knobR", 50.0f);
+    setupKnob (thresholdKnob, -10.0, 650);
+    setupKnob (attackKnob, 3.0, 250);
+    setupKnob (makeupKnob, 0.0, 600);
 
     btn100.setRadioGroupId (1);
     btnAuto.setRadioGroupId (1);
@@ -409,9 +307,9 @@ void DarkVcaAudioProcessorEditor::resized()
     mkC  = { 640.0f, 290.0f };
     ladderBox = { 300.0f, 46.0f, 268.0f, 72.0f };
 
-    thresholdKnob.setBounds (juce::Rectangle<float> (0, 0, 262, 262).withCentre (thrC).toNearestInt());
-    attackKnob.setBounds (juce::Rectangle<float> (0, 0, 160, 160).withCentre (atkC).toNearestInt());
-    makeupKnob.setBounds (juce::Rectangle<float> (0, 0, 160, 160).withCentre (mkC).toNearestInt());
+    thresholdKnob.setBounds (juce::Rectangle<float> (0, 0, 164, 164).withCentre (thrC).toNearestInt());
+    attackKnob.setBounds (juce::Rectangle<float> (0, 0, 100, 100).withCentre (atkC).toNearestInt());
+    makeupKnob.setBounds (juce::Rectangle<float> (0, 0, 100, 100).withCentre (mkC).toNearestInt());
 
     btn100.setBounds (302, 458, 84, 32);
     btnAuto.setBounds (394, 458, 84, 32);
