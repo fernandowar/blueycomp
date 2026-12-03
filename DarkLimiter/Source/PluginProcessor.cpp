@@ -93,9 +93,9 @@ void DarkLimiterAudioProcessor::applyMode (int mode)
     {
         // Transparente: release casi instantáneo y proporcional a la profundidad (medido contra Ozone IRC II):
         //   tau = 0.15 ms por dB de reducción (mínimo 0.25 ms, máximo 4 ms) + cola lenta de 25 ms al 4 %
-        case 0:  stage1.setDepthRelease (0.15f, 0.25f, 4.0f, 25.0f, 0.04f); stage1.setLowBandSlow (140.0f, 60.0f); break;
-        // Punch: aún más rápido, sin ayuda en graves
-        case 1:  stage1.setDepthRelease (0.08f, 0.10f, 4.0f, 25.0f, 0.06f); stage1.setLowBandSlow (140.0f, 0.0f);  break;
+        case 0:  stage1.setDepthRelease (0.15f, 0.25f, 4.0f, 25.0f, 0.04f); stage1.setLowBandSlow (140.0f, 140.0f); break;
+        // Punch: aún más rápido, graves con recuperación lenta (200 ms) para conservar la pegada del bombo
+        case 1:  stage1.setDepthRelease (0.08f, 0.10f, 4.0f, 25.0f, 0.06f); stage1.setLowBandSlow (140.0f, 200.0f); break;
         // Suave: el Transparente de la v1.3 (release de 3 ms + cola de 30 ms)
         default: stage1.setTimes (3.0f, 30.0f, 0.10f);                       stage1.setLowBandSlow (140.0f, 60.0f); break;
     }
