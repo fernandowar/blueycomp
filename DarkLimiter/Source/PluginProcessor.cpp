@@ -11,10 +11,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkLimiterAudioProcessor::c
         juce::NormalisableRange<float> (-20.0f, 0.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
-    // Output = techo (ceiling)
+    // Output = nivel de salida (el clipper va fijo a 0 dBFS; esto solo baja el resultado)
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "ceiling", 1 }, "Output",
-        juce::NormalisableRange<float> (-12.0f, 0.0f, 0.1f), -0.2f,
+        juce::NormalisableRange<float> (-12.0f, 0.0f, 0.1f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
     layout.add (std::make_unique<juce::AudioParameterBool> (
@@ -28,7 +28,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkLimiterAudioProcessor::c
 
     // Dureza del clipper: 1 Suave (rodilla amplia), 2 Medio, 3 Duro (casi recorte recto)
     layout.add (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "Suave", "Medio", "Duro" }, 0));
+        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "Gold Suave", "Gold Medio", "Gold Clip" }, 0));
 
     return layout;
 }
@@ -88,9 +88,10 @@ void DarkLimiterAudioProcessor::applyMode (int mode)
     appliedMode = mode;
     switch (mode)
     {
-        case 0:  clipKnee = 0.55f; break;  // Suave
-        case 1:  clipKnee = 0.80f; break;  // Medio
-        default: clipKnee = 0.95f; break;  // Duro
+        // (rodilla, saturación impar, 2º armónico): carácter conversor Lavry Gold / ASH2
+        case 0:  clipKnee = 0.55f; clipper.setColor (0.35f, 0.020f, sampleRate); break;  // Gold Suave: saturación blanda
+        case 1:  clipKnee = 0.80f; clipper.setColor (0.20f, 0.015f, sampleRate); break;  // Gold Medio
+        default: clipKnee = 0.95f; clipper.setColor (0.08f, 0.010f, sampleRate); break;  // Gold Clip: casi recorte (tipo MX clip)
     }
 }
 
@@ -137,14 +138,14 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
 
             // ganancia + clipper suave (sin ataque ni release)
             float wl, wr;
-            clipper.process (s[0] * g, s[1] * g, c, clipKnee, wl, wr);
+            clipper.process (s[0] * g, s[1] * g, 1.0f, clipKnee, wl, wr);   // clipper fijo a 0 dBFS
 
             // seguro final: nunca por encima del techo
-            wl = juce::jlimit (-c, c, wl);
-            wr = juce::jlimit (-c, c, wr);
+            wl = juce::jlimit (-1.0f, 1.0f, wl) * c;   // c = nivel de salida (solo baja)
+            wr = juce::jlimit (-1.0f, 1.0f, wr) * c;
 
             // recorte aproximado para el medidor: cuánto sobraba por encima del techo
-            maxGr = juce::jmax (maxGr, juce::Decibels::gainToDecibels (juce::jmax (std::abs (s[0]), std::abs (s[1])) * g / c, -60.0f));
+            maxGr = juce::jmax (maxGr, juce::Decibels::gainToDecibels (juce::jmax (std::abs (s[0]), std::abs (s[1])) * g, -60.0f));
 
             const float outL = dl + m * (wl - dl);
             const float outR = dr + m * (wr - dr);

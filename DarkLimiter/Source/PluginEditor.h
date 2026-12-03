@@ -63,21 +63,17 @@ private:
 
     LimiterLookAndFeel laf;
     juce::Slider thresholdFader, outputFader;
-    LimButton btnTruePeak { "TRUE PEAK" };
-    LimButton btnUnlink { "UNLINK" };
     LimButton btnIn { "ON" };
 
     juce::AudioProcessorValueTreeState::SliderAttachment thresholdAttachment;
     juce::AudioProcessorValueTreeState::SliderAttachment outputAttachment;
-    juce::ParameterAttachment truePeakAttachment;
-    juce::ParameterAttachment unlinkAttachment;
     juce::ParameterAttachment bypassAttachment;
 
     float grSmoothed = 0.0f, peakSmoothed = -100.0f, lufsShown = -100.0f;
     std::deque<float> grHist, pkHist; // 30 Hz, ~10 s
 
     juce::Rectangle<float> graphBox, tilesBox;
-    juce::Rectangle<int> modeBox { 24, 462, 330, 26 };
+    juce::Rectangle<int> modeBox { 190, 436, 420, 40 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DarkLimiterAudioProcessorEditor)
 };

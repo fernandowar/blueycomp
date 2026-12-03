@@ -788,6 +788,14 @@ public:
     }
 
     // ceiling lineal; knee 0..1 (fracción del techo donde empieza la curva)
+    // color (estilo conversor Lavry Gold / ASH2): oddAmt mezcla una saturación suave tipo tanh (armónicos impares),
+    // evenAmt añade un poco de 2º armónico (con filtro de continua). Todo a 4x, antes del recorte.
+    void setColor (float oddAmt, float evenAmt, double sr)
+    {
+        odd = oddAmt; even = evenAmt;
+        dcK = 1.0f - std::exp (-2.0f * kPi * 5.0f / (float) (sr * 4.0));
+    }
+
     void process (float inL, float inR, float ceiling, float kneeFrac, float& outL, float& outR)
     {
         const float in[2] = { inL, inR };
@@ -809,6 +817,14 @@ public:
             // clip suave a 4x
             for (int p = 0; p < 4; ++p)
             {
+                {
+                    float u = up[p] / ceiling;
+                    const float sq = u * u;
+                    dc[ch] += dcK * (sq - dc[ch]);
+                    u += even * (sq - dc[ch]);
+                    u = (1.0f - odd) * u + odd * std::tanh (u);
+                    up[p] = u * ceiling;
+                }
                 const float a = std::abs (up[p]);
                 float v = up[p];
                 if (a > T)
@@ -838,6 +854,7 @@ private:
     float h[kN];
     float xin[2][kXLen];
     float cbuf[2][kCLen];
+    float odd = 0.0f, even = 0.0f, dcK = 0.0f, dc[2] = { 0.0f, 0.0f };
     int xPos = 0, cPos = 0;
 };
 } // namespace limdsp

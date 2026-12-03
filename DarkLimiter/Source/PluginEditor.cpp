@@ -75,10 +75,6 @@ DarkLimiterAudioProcessorEditor::DarkLimiterAudioProcessorEditor (DarkLimiterAud
     : AudioProcessorEditor (&p), processor (p),
       thresholdAttachment (p.apvts, "threshold", thresholdFader),
       outputAttachment (p.apvts, "ceiling", outputFader),
-      truePeakAttachment (*p.apvts.getParameter ("truepeak"),
-                          [this] (float v) { btnTruePeak.setToggleState (v > 0.5f, juce::dontSendNotification); }),
-      unlinkAttachment (*p.apvts.getParameter ("unlink"),
-                        [this] (float v) { btnUnlink.setToggleState (v > 0.5f, juce::dontSendNotification); }),
       bypassAttachment (*p.apvts.getParameter ("bypass"),
                         [this] (float v) { btnIn.setToggleState (v < 0.5f, juce::dontSendNotification); })
 {
@@ -94,15 +90,9 @@ DarkLimiterAudioProcessorEditor::DarkLimiterAudioProcessorEditor (DarkLimiterAud
     setupFader (thresholdFader, 0.0);
     setupFader (outputFader, -0.2);
 
-    btnTruePeak.onClick = [this] { truePeakAttachment.setValueAsCompleteGesture (btnTruePeak.getToggleState() ? 1.0f : 0.0f); };
-    btnUnlink.onClick   = [this] { unlinkAttachment.setValueAsCompleteGesture (btnUnlink.getToggleState() ? 1.0f : 0.0f); };
     btnIn.onClick       = [this] { bypassAttachment.setValueAsCompleteGesture (btnIn.getToggleState() ? 0.0f : 1.0f); };
-    addAndMakeVisible (btnTruePeak);
-    addAndMakeVisible (btnUnlink);
     addAndMakeVisible (btnIn);
 
-    truePeakAttachment.sendInitialUpdate();
-    unlinkAttachment.sendInitialUpdate();
     bypassAttachment.sendInitialUpdate();
 
     setSize (kW, kH);
@@ -121,8 +111,6 @@ void DarkLimiterAudioProcessorEditor::resized()
     outputFader.setBounds (690, 96, 60, 340);
     graphBox = { 190.0f, 78.0f, 420.0f, 220.0f };
     tilesBox = { 190.0f, 316.0f, 420.0f, 104.0f };
-    btnUnlink.setBounds (kW - 396, 14, 120, 30);
-    btnTruePeak.setBounds (kW - 266, 14, 140, 30);
     btnIn.setBounds (kW - 116, 14, 90, 30);
 }
 
@@ -255,7 +243,7 @@ void DarkLimiterAudioProcessorEditor::drawGraph (juce::Graphics& g)
     g.setFont (labelFont (10.0f).withExtraKerningFactor (0.15f));
     g.drawText ("OUTPUT PEAK", juce::Rectangle<float> (gr.getX() + 4.0f, gr.getBottom() - 16.0f, 100.0f, 14.0f), juce::Justification::centredLeft, false);
     g.setColour (pink);
-    g.drawText ("GAIN REDUCTION", juce::Rectangle<float> (gr.getRight() - 124.0f, gr.getY() + 2.0f, 120.0f, 14.0f), juce::Justification::centredRight, false);
+    g.drawText ("CLIPPING", juce::Rectangle<float> (gr.getRight() - 124.0f, gr.getY() + 2.0f, 120.0f, 14.0f), juce::Justification::centredRight, false);
 }
 
 void DarkLimiterAudioProcessorEditor::drawTile (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title,
@@ -294,18 +282,26 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("DARK LIMITER", 38, 16, 260, 28, juce::Justification::centredLeft);
     g.setColour (grey);
     g.setFont (labelFont (11.0f).withExtraKerningFactor (0.25f));
-    g.drawText ("MASTERING LIMITER", 262, 16, 200, 28, juce::Justification::centredLeft);
 
-    // versión + modo del limitador (clic en el modo para cambiarlo)
+    // versión (barra superior) + modo del clipper (centrado bajo los medidores; clic para cambiarlo)
     {
-        static const char* names[3] = { "CLIPPER SUAVE", "CLIPPER MEDIO", "CLIPPER DURO" };
+        static const char* names[3] = { "GOLD SUAVE", "GOLD MEDIO", "GOLD CLIP" };
         const int mode = juce::jlimit (0, 2, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
-        g.setFont (numberFont (13.0f).withExtraKerningFactor (0.08f));
+        g.setFont (numberFont (12.0f).withExtraKerningFactor (0.08f));
         g.setColour (grey);
-        g.drawText ("v1.6", modeBox.withWidth (50), juce::Justification::centredLeft, false);
+        g.drawText ("v1.7", (int) w - 24 - 120 - 100, 16, 100, 28, juce::Justification::centredRight, false);
+
+        const auto mb = modeBox.toFloat();
+        g.setColour (panel);
+        g.fillRoundedRectangle (mb, 8.0f);
+        g.setColour (line);
+        g.drawRoundedRectangle (mb, 8.0f, 1.0f);
+        g.setColour (grey);
+        g.setFont (labelFont (10.0f).withExtraKerningFactor (0.25f));
+        g.drawText ("MODO  (CLIC PARA CAMBIAR)", mb.withTrimmedTop (4.0f).withHeight (14.0f), juce::Justification::centred, false);
         g.setColour (cyan);
-        g.drawText (juce::String ("MODO: ") + names[mode] + "  (clic para cambiar)", modeBox.withTrimmedLeft (56),
-                    juce::Justification::centredLeft, false);
+        g.setFont (titleFont (15.0f).withExtraKerningFactor (0.12f));
+        g.drawText (names[mode], mb.withTrimmedTop (18.0f).withHeight (20.0f), juce::Justification::centred, false);
     }
 
     drawGraph (g);
@@ -313,7 +309,7 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
     const bool valid = lufsShown > -69.0f;
     const float tw = (tilesBox.getWidth() - 20.0f) / 3.0f;
     drawTile (g, tilesBox.withWidth (tw), "SHORT TERM", valid ? juce::String (lufsShown, 1) : juce::String ("-inf"), "LUFS", cyan);
-    drawTile (g, tilesBox.withWidth (tw).translated (tw + 10.0f, 0.0f), "GAIN REDUCTION", juce::String (grSmoothed, 1), "dB", pink);
+    drawTile (g, tilesBox.withWidth (tw).translated (tw + 10.0f, 0.0f), "CLIPPING", juce::String (grSmoothed, 1), "dB", pink);
     drawTile (g, tilesBox.withWidth (tw).translated ((tw + 10.0f) * 2.0f, 0.0f), "OUTPUT PEAK",
               peakSmoothed > -69.0f ? juce::String (peakSmoothed, 1) : juce::String ("-inf"), "dBFS",
               peakSmoothed > -0.05f ? pink : green);
