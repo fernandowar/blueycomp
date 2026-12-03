@@ -70,6 +70,7 @@ private:
     juce::ParameterAttachment bypassAttachment;
 
     float grSmoothed = 0.0f, peakSmoothed = -100.0f, lufsShown = -100.0f;
+    float dispGr = 0.0f, dispPk = -100.0f;
     std::deque<float> grHist, pkHist; // 30 Hz, ~10 s
 
     juce::Rectangle<float> graphBox, tilesBox;

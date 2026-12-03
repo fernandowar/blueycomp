@@ -6,7 +6,7 @@ using namespace LimColours;
 
 namespace
 {
-    constexpr int kW = 800, kH = 530;
+    constexpr int kW = 800, kH = 500;
 
     juce::Typeface::Ptr loadTypeface (const char* data, int size)
     {
@@ -147,8 +147,8 @@ DarkLimiterAudioProcessorEditor::~DarkLimiterAudioProcessorEditor()
 
 void DarkLimiterAudioProcessorEditor::resized()
 {
-    thresholdFader.setBounds (50, 88, 60, 414);
-    outputFader.setBounds (690, 88, 60, 414);
+    thresholdFader.setBounds (50, 112, 60, 346);
+    outputFader.setBounds (690, 112, 60, 346);
     graphBox = { 190.0f, 78.0f, 420.0f, 220.0f };
     tilesBox = { 190.0f, 312.0f, 420.0f, 96.0f };
     btnIn.setBounds (kW - 116, 14, 90, 30);
@@ -174,7 +174,12 @@ void DarkLimiterAudioProcessorEditor::timerCallback()
     grSmoothed += (grTarget > grSmoothed ? 0.6f : 0.12f) * (grTarget - grSmoothed);
     const float pk = processor.outputPeakDb.load();
     peakSmoothed += (pk > peakSmoothed ? 0.8f : 0.10f) * (pk - peakSmoothed);
-    lufsShown = processor.lufsShortTerm.load();
+    // números de los recuadros: más lentos que los medidores
+    const float lf = processor.lufsShortTerm.load();
+    dispGr  += (grTarget > dispGr ? 0.10f : 0.035f) * (grTarget - dispGr);
+    dispPk  += (pk > dispPk ? 0.12f : 0.030f) * (pk - dispPk);
+    lufsShown = (lufsShown < -69.0f || lf < -69.0f) ? lf : lufsShown + 0.05f * (lf - lufsShown);
+    if (dispPk < -69.0f) dispPk = pk;
 
     grHist.push_back (grTarget);
     pkHist.push_back (pk);
@@ -251,26 +256,28 @@ void DarkLimiterAudioProcessorEditor::drawGraph (juce::Graphics& g)
     const float step = gr.getWidth() / (float) (n - 1);
     const float x0 = gr.getRight() - step * (float) ((int) pkHist.size() - 1);
 
-    // espectro de barras segmentadas: historial del pico de salida (como en el diseño menta)
-    if (pkHist.size() > 1)
+    // historial del pico de salida como línea continua con degradado suave debajo
+    if (pkHist.size() > 2)
     {
-        constexpr int cols = 64;
-        const float colW = gr.getWidth() / (float) cols;
-        for (int c = 0; c < cols; ++c)
+        juce::Path line2, area;
+        const int pts = 160;
+        const float sx = gr.getWidth() / (float) (pts - 1);
+        for (int k = 0; k < pts; ++k)
         {
-            // cada columna toma el máximo de su tramo del historial
-            const size_t i1 = (size_t) ((float) (c + 1) / (float) cols * (float) pkHist.size());
-            const size_t i0 = (size_t) ((float) c / (float) cols * (float) pkHist.size());
+            const size_t i1 = std::min (pkHist.size() - 1, (size_t) ((float) (k + 1) / (float) pts * (float) pkHist.size()));
+            const size_t i0 = (size_t) ((float) k / (float) pts * (float) pkHist.size());
             float v = -100.0f;
-            for (size_t i = i0; i < std::min (i1 + 1, pkHist.size()); ++i) v = juce::jmax (v, pkHist[i]);
-            const float top = yOf (v);
-            for (float y = top; y < gr.getBottom() - 2.0f; y += 4.0f)
-            {
-                const float f = juce::jlimit (0.0f, 1.0f, (y - top) / (gr.getHeight() * 0.9f));
-                g.setColour (cyan.interpolatedWith (juce::Colour (0xff0a3d2e), f));
-                g.fillRect (gr.getX() + (float) c * colW, y, colW - 2.2f, 2.6f);
-            }
+            for (size_t i = i0; i <= i1; ++i) v = juce::jmax (v, pkHist[i]);
+            const float px = gr.getX() + (float) k * sx, py = yOf (v);
+            if (k == 0) { line2.startNewSubPath (px, py); area.startNewSubPath (px, gr.getBottom()); area.lineTo (px, py); }
+            else        { line2.lineTo (px, py); area.lineTo (px, py); }
         }
+        area.lineTo (gr.getRight(), gr.getBottom());
+        area.closeSubPath();
+        g.setGradientFill (juce::ColourGradient (cyan.withAlpha (0.30f), 0.0f, gr.getY(), cyan.withAlpha (0.0f), 0.0f, gr.getBottom(), false));
+        g.fillPath (area);
+        g.setColour (cyan);
+        g.strokePath (line2, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
     if (grHist.size() > 1)
     {
@@ -365,14 +372,14 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
     const bool valid = lufsShown > -69.0f;
     const float tw = (tilesBox.getWidth() - 20.0f) / 3.0f;
     drawTile (g, tilesBox.withWidth (tw), "SHORT TERM", valid ? juce::String (lufsShown, 1) : juce::String ("--.-"), "LUFS", cyan);
-    drawTile (g, tilesBox.withWidth (tw).translated (tw + 10.0f, 0.0f), "CLIPPING", juce::String (grSmoothed, 1), "dB", pink);
+    drawTile (g, tilesBox.withWidth (tw).translated (tw + 10.0f, 0.0f), "CLIPPING", juce::String (dispGr, 1), "dB", pink);
     drawTile (g, tilesBox.withWidth (tw).translated ((tw + 10.0f) * 2.0f, 0.0f), "OUTPUT PEAK",
-              peakSmoothed > -69.0f ? juce::String (peakSmoothed, 1) : juce::String ("--.-"), "dBFS",
-              peakSmoothed > -0.05f ? pink : green);
+              dispPk > -69.0f ? juce::String (dispPk, 1) : juce::String ("--.-"), "dBFS",
+              dispPk > -0.05f ? pink : green);
 
     // faders
-    drawFaderScale (g, thresholdFader, -20.0f, 0.0f, 2.0f, 4.0f, true);
-    drawFaderScale (g, outputFader, -12.0f, 0.0f, 1.0f, 3.0f, false);
+    drawFaderScale (g, thresholdFader, -20.0f, 0.0f, 1.0f, 5.0f, true);
+    drawFaderScale (g, outputFader, -12.0f, 0.0f, 1.0f, 2.0f, false);
 
     const float tY = (float) thresholdFader.getY() + (float) LimiterLookAndFeel::thumbHalf;
     const float tH = (float) thresholdFader.getHeight() - 2.0f * (float) LimiterLookAndFeel::thumbHalf;
@@ -387,10 +394,10 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawText (name, juce::Rectangle<float> (140.0f, 18.0f).withCentre ({ cx, 70.0f }), juce::Justification::centred, false);
         g.setColour (ink);
         g.setFont (numberFont (22.0f));
-        g.drawText (value, juce::Rectangle<float> (70.0f, 28.0f).withCentre ({ cx - 14.0f, 520.0f }), juce::Justification::centredRight, false);
+        g.drawText (value, juce::Rectangle<float> (70.0f, 28.0f).withCentre ({ cx - 14.0f, 96.0f }), juce::Justification::centredRight, false);
         g.setFont (labelFont (12.0f).withExtraKerningFactor (0.1f));
         g.setColour (grey);
-        g.drawText ("dB", juce::Rectangle<float> (26.0f, 28.0f).withCentre ({ cx + 34.0f, 521.0f }), juce::Justification::centredLeft, false);
+        g.drawText ("dB", juce::Rectangle<float> (26.0f, 28.0f).withCentre ({ cx + 34.0f, 97.0f }), juce::Justification::centredLeft, false);
     };
     drawFaderTitle (thresholdFader, "THRESHOLD", juce::String (thresholdFader.getValue(), 1));
     drawFaderTitle (outputFader, "OUTPUT", juce::String (outputFader.getValue(), 1));

@@ -897,4 +897,37 @@ private:
     float cbuf[2][kCLen], lbuf[2][kCLen];
     int xPos = 0, cPos = 0;
 };
+
+// Pegamento suave (glue): compresor estéreo enlazado, razón baja, ataque lento (deja pasar las transientes)
+// y release medio. Sin latencia. Por debajo del umbral la ganancia es exactamente 1 (bit-exact).
+struct GlueComp
+{
+    void prepare (double sr)
+    {
+        aA = std::exp (-1.0f / (0.030f * (float) sr));   // ataque 30 ms
+        aR = std::exp (-1.0f / (0.160f * (float) sr));   // release 160 ms
+        env = 0.0f;
+    }
+    void reset() { env = 0.0f; }
+
+    float process (float l, float r)   // devuelve la ganancia lineal a aplicar a ambos canales
+    {
+        const float x = juce::jmax (std::abs (l), std::abs (r));
+        env = x > env ? aA * env + (1.0f - aA) * x : aR * env + (1.0f - aR) * x;
+        if (env < 1.0e-5f) return 1.0f;
+        const float lvl = 20.0f * std::log10 (env);
+        const float over = lvl - thresholdDb;
+        const float slope = 1.0f - 1.0f / ratio;
+        float gr = 0.0f;
+        if (2.0f * over <= -kneeDb)       gr = 0.0f;
+        else if (2.0f * over < kneeDb)    { const float t = over + kneeDb * 0.5f; gr = slope * t * t / (2.0f * kneeDb); }
+        else                              gr = slope * over;
+        return gr <= 0.0f ? 1.0f : std::pow (10.0f, -gr / 20.0f);
+    }
+
+    float thresholdDb = -12.0f, ratio = 1.5f, kneeDb = 8.0f;
+private:
+    float aA = 0.0f, aR = 0.0f, env = 0.0f;
+};
+
 } // namespace limdsp

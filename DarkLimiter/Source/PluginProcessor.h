@@ -51,6 +51,7 @@ private:
     int latencySamples = 0;
 
     limdsp::SoftClipper4x clipper;                         // sin parte dinámica: ganancia + clipper suave 4x
+    limdsp::GlueComp glue;                                 // pegamento suave antes del clipper
     float clipKnee = 0.7f;
 
     static constexpr int kChunk = 512;

@@ -63,6 +63,7 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
     // recorta en el techo (output). Latencia fija de 16 muestras.
     clipper.prepare (sr);
     clipper.reset();
+    glue.prepare (sr);
     appliedMode = -1;
     applyMode (juce::roundToInt (modeParam->load()));
     lufs.prepare (sr);
@@ -134,8 +135,9 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
 
             // ganancia + clipper suave (sin ataque ni release)
             float wl, wr;
-            // orden: 1) ganancia limpia (solo multiplicar, como un mixtool)  2) clipper a 0 dBFS  3) output
-            clipper.process (s[0] * g, s[1] * g, 1.0f, clipKnee, wl, wr);
+            // orden: 1) ganancia limpia (solo multiplicar, como un mixtool)  1b) glue suave  2) clipper a 0 dBFS  3) output
+            const float gl = glue.process (s[0] * g, s[1] * g);   // glue: ganancia común L/R, =1 bajo el umbral
+            clipper.process (s[0] * g * gl, s[1] * g * gl, 1.0f, clipKnee, wl, wr);
 
             // seguro final: nunca por encima del techo
             wl = juce::jlimit (-1.0f, 1.0f, wl) * c;   // seguro a 0 dBFS a la salida del clipper, luego el output (solo baja)
