@@ -305,6 +305,13 @@ public:
     }
 
     // Retardo total de la etapa en muestras
+    // Cambia al vuelo el release rápido, la cola lenta y su peso (no toca los buffers)
+    void setTimes (float fastMs, float slowMs, float tailAmount)
+    {
+        relMin = relMax = fastMs; relCoeff = coeffForMs (fastMs);
+        slowCoeffMs = slowMs; slowCoeff = coeffForMs (slowMs); beta = tailAmount;
+    }
+
     int latency() const { return la - 1 + kDetDelay; }
 
     // Graves con release más lento (menos distorsión de modulación en graves).
@@ -499,7 +506,7 @@ public:
     int latency() const { return linked.latency(); }
 
     // Reenvía el release lento de graves a las tres instancias (solo para etapas que lo tengan)
-    void setRelease (float a, float b) { linked.setRelease (a, b); left.setRelease (a, b); right.setRelease (a, b); }
+    void setTimes (float fastMs, float slowMs, float tail) { linked.setTimes (fastMs, slowMs, tail); left.setTimes (fastMs, slowMs, tail); right.setTimes (fastMs, slowMs, tail); }
 
     void setLowBandSlow (float fcHz, float ms)
     {

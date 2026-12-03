@@ -59,10 +59,11 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 {
     sampleRate = sr;
 
-    // Etapa 1: lookahead 4 ms (ataque suave, kernel triangular) + release adaptativo según el modo
-    //          (ver applyMode). Sin saturación. Por debajo de ~140 Hz la ganancia recupera más lento.
+    // Etapa 1: lookahead 3 ms (ataque 10-90% de ~1.7 ms) + release de dos constantes de tiempo: rápido
+    //          (3 ms, ~90% recuperado en 12 ms) y cola lenta (30 ms, hasta ~70 ms), medido contra una
+    //          referencia de ataque/release. Sin saturación. Por debajo de ~140 Hz la ganancia recupera más lento.
     // Etapa 2: lookahead 1.5 ms, release 60 ms: red de seguridad (True Peak) que casi no actúa.
-    stage1.prepare (sr, 4.0f, 3.0f, 20.0f);
+    stage1.prepare (sr, 3.0f, 3.0f, 30.0f, 0.10f);
     appliedMode = -1;
     applyMode (juce::roundToInt (modeParam->load()));
     stage2.prepare (sr, 1.5f, 60.0f, 60.0f);
@@ -90,9 +91,9 @@ void DarkLimiterAudioProcessor::applyMode (int mode)
     appliedMode = mode;
     switch (mode)
     {
-        case 0:  stage1.setRelease (3.0f, 20.0f); stage1.setLowBandSlow (140.0f, 70.0f); break; // Transparente
-        case 1:  stage1.setRelease (2.0f, 10.0f); stage1.setLowBandSlow (140.0f, 0.0f);  break; // Punch: la caja no se hunde
-        default: stage1.setRelease (6.0f, 35.0f); stage1.setLowBandSlow (140.0f, 90.0f); break; // Suave
+        case 0:  stage1.setTimes (3.0f, 30.0f, 0.10f); stage1.setLowBandSlow (140.0f, 60.0f); break; // Transparente = medición de referencia
+        case 1:  stage1.setTimes (2.0f, 20.0f, 0.08f); stage1.setLowBandSlow (140.0f, 0.0f);  break; // Punch: recupera más rápido
+        default: stage1.setTimes (5.0f, 40.0f, 0.14f); stage1.setLowBandSlow (140.0f, 90.0f); break; // Suave: recupera más lento
     }
 }
 

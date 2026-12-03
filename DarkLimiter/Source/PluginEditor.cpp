@@ -302,7 +302,7 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
         const int mode = juce::jlimit (0, 2, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
         g.setFont (numberFont (13.0f).withExtraKerningFactor (0.08f));
         g.setColour (grey);
-        g.drawText ("v1.2", modeBox.withWidth (50), juce::Justification::centredLeft, false);
+        g.drawText ("v1.3", modeBox.withWidth (50), juce::Justification::centredLeft, false);
         g.setColour (cyan);
         g.drawText (juce::String ("MODO: ") + names[mode] + "  (clic para cambiar)", modeBox.withTrimmedLeft (56),
                     juce::Justification::centredLeft, false);
