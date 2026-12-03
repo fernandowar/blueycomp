@@ -26,9 +26,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkLimiterAudioProcessor::c
     layout.add (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "unlink", 1 }, "Unlink", false));
 
-    // Carácter del release: 1 Transparente, 2 Punch, 3 Suave (el lookahead es el mismo en los tres)
+    // Dureza del clipper: 1 Suave (rodilla amplia), 2 Medio, 3 Duro (casi recorte recto)
     layout.add (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "Transparente", "Punch", "Suave" }, 0));
+        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "Suave", "Medio", "Duro" }, 0));
 
     return layout;
 }
@@ -59,17 +59,14 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 {
     sampleRate = sr;
 
-    // Etapa 1: lookahead 3 ms (ataque 10-90% de ~1.7 ms) + release de dos constantes de tiempo: rápido
-    //          (3 ms, ~90% recuperado en 12 ms) y cola lenta (30 ms, hasta ~70 ms), medido contra una
-    //          referencia de ataque/release. Sin saturación. Por debajo de ~140 Hz la ganancia recupera más lento.
-    // Etapa 2: lookahead 1.5 ms, release 60 ms: red de seguridad (True Peak) que casi no actúa.
-    stage1.prepare (sr, 3.0f, 3.0f, 30.0f, 0.10f);   // el release real lo fija applyMode
+    // v1.6: sin limitador dinámico. El umbral solo sube la ganancia y un clipper suave con sobremuestreo 4x
+    // recorta en el techo (output). Latencia fija de 16 muestras.
+    clipper.reset();
     appliedMode = -1;
     applyMode (juce::roundToInt (modeParam->load()));
-    stage2.prepare (sr, 1.5f, 60.0f, 60.0f);
     lufs.prepare (sr);
 
-    latencySamples = stage1.latency() + stage2.latency();
+    latencySamples = limdsp::SoftClipper4x::kLatency;
     setLatencySamples (latencySamples);
 
     dryLen = latencySamples + 2;
@@ -91,13 +88,9 @@ void DarkLimiterAudioProcessor::applyMode (int mode)
     appliedMode = mode;
     switch (mode)
     {
-        // Transparente: release casi instantáneo y proporcional a la profundidad (medido contra Ozone IRC II):
-        //   tau = 0.15 ms por dB de reducción (mínimo 0.25 ms, máximo 4 ms) + cola lenta de 25 ms al 4 %
-        case 0:  stage1.setDepthRelease (0.15f, 0.25f, 4.0f, 25.0f, 0.04f); stage1.setLowBandSlow (140.0f, 140.0f); break;
-        // Punch: aún más rápido, graves con recuperación lenta (200 ms) para conservar la pegada del bombo
-        case 1:  stage1.setDepthRelease (0.08f, 0.10f, 4.0f, 25.0f, 0.06f); stage1.setLowBandSlow (140.0f, 200.0f); break;
-        // Suave: el Transparente de la v1.3 (release de 3 ms + cola de 30 ms)
-        default: stage1.setTimes (3.0f, 30.0f, 0.10f);                       stage1.setLowBandSlow (140.0f, 60.0f); break;
+        case 0:  clipKnee = 0.55f; break;  // Suave
+        case 1:  clipKnee = 0.80f; break;  // Medio
+        default: clipKnee = 0.95f; break;  // Duro
     }
 }
 
@@ -112,9 +105,6 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     inGain.setTargetValue (juce::Decibels::decibelsToGain (-thresholdParam->load()));
     ceilGain.setTargetValue (juce::Decibels::decibelsToGain (ceilingParam->load()));
     wetMix.setTargetValue (bypassParam->load() > 0.5f ? 0.0f : 1.0f);
-    const bool truePeak = truePeakParam->load() > 0.5f;
-
-    const bool unlink = unlinkParam->load() > 0.5f;
     applyMode (juce::roundToInt (modeParam->load()));
 
     float* chL = buffer.getWritePointer (0);
@@ -145,17 +135,16 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             dryRing[1][(size_t) dryPos] = dryR;
             dryPos = (dryPos + 1) % dryLen;
 
-            // limitador de dos etapas
-            float a, b, wl, wr;
-            stage1.process (s[0] * g, s[1] * g, c, truePeak, unlink, a, b);
-            stage2.process (a, b, c, truePeak, unlink, wl, wr);
+            // ganancia + clipper suave (sin ataque ni release)
+            float wl, wr;
+            clipper.process (s[0] * g, s[1] * g, c, clipKnee, wl, wr);
 
             // seguro final: nunca por encima del techo
             wl = juce::jlimit (-c, c, wl);
             wr = juce::jlimit (-c, c, wr);
 
-            const float grLin = stage1.currentGain() * stage2.currentGain();
-            maxGr = juce::jmax (maxGr, -juce::Decibels::gainToDecibels (grLin, -60.0f));
+            // recorte aproximado para el medidor: cuánto sobraba por encima del techo
+            maxGr = juce::jmax (maxGr, juce::Decibels::gainToDecibels (juce::jmax (std::abs (s[0]), std::abs (s[1])) * g / c, -60.0f));
 
             const float outL = dl + m * (wl - dl);
             const float outR = dr + m * (wr - dr);

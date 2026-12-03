@@ -50,8 +50,8 @@ private:
     double sampleRate = 44100.0;
     int latencySamples = 0;
 
-    limdsp::LinkableStage<limdsp::DualStage> stage1;      // lookahead 3 ms, release rápido + cola lenta (según el modo)
-    limdsp::LinkableStage<limdsp::LookaheadStage> stage2; // seguridad: 1.5 ms, casi no actúa
+    limdsp::SoftClipper4x clipper;                         // sin parte dinámica: ganancia + clipper suave 4x
+    float clipKnee = 0.7f;
 
     static constexpr int kChunk = 512;
     limdsp::LufsShortTerm lufs;

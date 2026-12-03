@@ -298,11 +298,11 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
 
     // versión + modo del limitador (clic en el modo para cambiarlo)
     {
-        static const char* names[3] = { "TRANSPARENTE", "PUNCH", "SUAVE" };
+        static const char* names[3] = { "CLIPPER SUAVE", "CLIPPER MEDIO", "CLIPPER DURO" };
         const int mode = juce::jlimit (0, 2, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
         g.setFont (numberFont (13.0f).withExtraKerningFactor (0.08f));
         g.setColour (grey);
-        g.drawText ("v1.5", modeBox.withWidth (50), juce::Justification::centredLeft, false);
+        g.drawText ("v1.6", modeBox.withWidth (50), juce::Justification::centredLeft, false);
         g.setColour (cyan);
         g.drawText (juce::String ("MODO: ") + names[mode] + "  (clic para cambiar)", modeBox.withTrimmedLeft (56),
                     juce::Justification::centredLeft, false);
