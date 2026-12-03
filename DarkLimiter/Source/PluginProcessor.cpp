@@ -63,7 +63,7 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
     //          (3 ms, ~90% recuperado en 12 ms) y cola lenta (30 ms, hasta ~70 ms), medido contra una
     //          referencia de ataque/release. Sin saturación. Por debajo de ~140 Hz la ganancia recupera más lento.
     // Etapa 2: lookahead 1.5 ms, release 60 ms: red de seguridad (True Peak) que casi no actúa.
-    stage1.prepare (sr, 3.0f, 3.0f, 30.0f, 0.10f);
+    stage1.prepare (sr, 3.0f, 3.0f, 30.0f, 0.10f);   // el release real lo fija applyMode
     appliedMode = -1;
     applyMode (juce::roundToInt (modeParam->load()));
     stage2.prepare (sr, 1.5f, 60.0f, 60.0f);
@@ -91,9 +91,13 @@ void DarkLimiterAudioProcessor::applyMode (int mode)
     appliedMode = mode;
     switch (mode)
     {
-        case 0:  stage1.setTimes (3.0f, 30.0f, 0.10f); stage1.setLowBandSlow (140.0f, 60.0f); break; // Transparente = medición de referencia
-        case 1:  stage1.setTimes (2.0f, 20.0f, 0.08f); stage1.setLowBandSlow (140.0f, 0.0f);  break; // Punch: recupera más rápido
-        default: stage1.setTimes (5.0f, 40.0f, 0.14f); stage1.setLowBandSlow (140.0f, 90.0f); break; // Suave: recupera más lento
+        // Transparente: release casi instantáneo y proporcional a la profundidad (medido contra Ozone IRC II):
+        //   tau = 0.15 ms por dB de reducción (mínimo 0.25 ms, máximo 4 ms) + cola lenta de 25 ms al 4 %
+        case 0:  stage1.setDepthRelease (0.15f, 0.25f, 4.0f, 25.0f, 0.04f); stage1.setLowBandSlow (140.0f, 60.0f); break;
+        // Punch: aún más rápido, sin ayuda en graves
+        case 1:  stage1.setDepthRelease (0.08f, 0.10f, 4.0f, 25.0f, 0.06f); stage1.setLowBandSlow (140.0f, 0.0f);  break;
+        // Suave: el Transparente de la v1.3 (release de 3 ms + cola de 30 ms)
+        default: stage1.setTimes (3.0f, 30.0f, 0.10f);                       stage1.setLowBandSlow (140.0f, 60.0f); break;
     }
 }
 

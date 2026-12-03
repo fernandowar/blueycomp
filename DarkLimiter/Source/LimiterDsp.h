@@ -310,6 +310,14 @@ public:
     {
         relMin = relMax = fastMs; relCoeff = coeffForMs (fastMs);
         slowCoeffMs = slowMs; slowCoeff = coeffForMs (slowMs); beta = tailAmount;
+        relK = 0.0f;
+    }
+
+    // Release rápido proporcional a la profundidad: tau = k * dB de reducción, entre floor y ceil (ms)
+    void setDepthRelease (float msPerDb, float floorMs, float ceilMs, float slowMs, float tailAmount)
+    {
+        relK = msPerDb; relFloor = floorMs; relCeil = ceilMs;
+        slowCoeffMs = slowMs; slowCoeff = coeffForMs (slowMs); beta = tailAmount;
     }
 
     int latency() const { return la - 1 + kDetDelay; }
@@ -377,6 +385,14 @@ public:
             e = m;
         else
             e += relCoeff * (m - e);
+
+        // release dependiente de la profundidad actual de reducción (más profundo = más lento, poco = casi instantáneo)
+        if (relK > 0.0f && ++sinceCoeff >= 16)
+        {
+            sinceCoeff = 0;
+            const float depth = -20.0f * std::log10 (std::max (e, 1.0e-6f));
+            relCoeff = coeffForMs (std::min (relCeil, std::max (relFloor, relK * depth)));
+        }
 
         // cola lenta: seguidor lento de la envolvente rápida; la ganancia final mezcla ambas (en dB)
         if (e < s) s = e; else s += slowCoeff * (e - s);
@@ -464,6 +480,7 @@ private:
     double sr = 44100.0;
     int la = 64;
     float relMin = 40.0f, relMax = 40.0f, slowCoeffMs = 30.0f, beta = 0.2f, slowCoeff = 0.0f, s = 1.0f;
+    float relK = 0.0f, relFloor = 0.5f, relCeil = 10.0f;
     float avgCoeff = 0.0f, relCoeff = 0.0f, grAvgDb = 0.0f;
     int sinceCoeff = 0;
 
@@ -507,6 +524,10 @@ public:
 
     // Reenvía el release lento de graves a las tres instancias (solo para etapas que lo tengan)
     void setTimes (float fastMs, float slowMs, float tail) { linked.setTimes (fastMs, slowMs, tail); left.setTimes (fastMs, slowMs, tail); right.setTimes (fastMs, slowMs, tail); }
+    void setDepthRelease (float k, float fl, float ce, float slowMs, float tail)
+    {
+        linked.setDepthRelease (k, fl, ce, slowMs, tail); left.setDepthRelease (k, fl, ce, slowMs, tail); right.setDepthRelease (k, fl, ce, slowMs, tail);
+    }
 
     void setLowBandSlow (float fcHz, float ms)
     {
