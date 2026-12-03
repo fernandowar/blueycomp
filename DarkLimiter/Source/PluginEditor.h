@@ -10,20 +10,20 @@
 //==============================================================================
 namespace LimColours
 {
-    static const juce::Colour bg     { 0xff0c0f15 };
-    static const juce::Colour panel  { 0xff131822 };
-    static const juce::Colour line   { 0xff262d3a };
-    static const juce::Colour ink    { 0xffe6eaf2 };
-    static const juce::Colour grey   { 0xff7d8697 };
-    static const juce::Colour cyan   { 0xff2fd0ff };
-    static const juce::Colour pink   { 0xffff4f8b };
-    static const juce::Colour green  { 0xff3ddc8a };
+    static const juce::Colour bg     { 0xff0a100e };
+    static const juce::Colour panel  { 0xff070c0b };
+    static const juce::Colour line   { 0xff1a2b25 };
+    static const juce::Colour ink    { 0xffe6efe9 };
+    static const juce::Colour grey   { 0xff7f968c };
+    static const juce::Colour cyan   { 0xff34e0a1 };   // acento menta (se llama cyan por historia)
+    static const juce::Colour pink   { 0xffff6a5a };   // aviso / clipping
+    static const juce::Colour green  { 0xff34e0a1 };
 }
 
 class LimiterLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    static constexpr int thumbHalf = 11;
+    static constexpr int thumbHalf = 27;   // tapa tipo SSL 4K (proporción ~2:1, 54 px de alto)
     int getSliderThumbRadius (juce::Slider&) override { return thumbHalf; }
     void drawLinearSlider (juce::Graphics&, int x, int y, int width, int height,
                            float sliderPos, float minSliderPos, float maxSliderPos,
@@ -73,7 +73,9 @@ private:
     std::deque<float> grHist, pkHist; // 30 Hz, ~10 s
 
     juce::Rectangle<float> graphBox, tilesBox;
-    juce::Rectangle<int> modeBox { 190, 436, 420, 40 };
+    juce::Rectangle<int> modeBox { 190, 418, 420, 52 };
+    // dos botones 1 | 2 centrados bajo la etiqueta MODO
+    juce::Rectangle<float> modeButton (int i) const { return { 400.0f - 62.0f + (float) i * 66.0f, 436.0f, 58.0f, 28.0f }; }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DarkLimiterAudioProcessorEditor)
 };

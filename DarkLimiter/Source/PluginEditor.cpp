@@ -1,34 +1,73 @@
 #include "PluginEditor.h"
 #include "DarkLimiterFonts.h"
+#include <map>
 
 using namespace LimColours;
 
 namespace
 {
-    constexpr int kW = 800, kH = 500;
+    constexpr int kW = 800, kH = 530;
 
     juce::Typeface::Ptr loadTypeface (const char* data, int size)
     {
         return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
     }
 
-    juce::Font titleFont (float size)
+    // Tipografía: Jost (títulos y etiquetas) + dígitos LED de 7 segmentos (números)
+    juce::Font fontFrom (const char* data, int size, float h)
     {
-        static juce::Typeface::Ptr tf = loadTypeface (DarkLimiterFontData::Michroma_ttf, DarkLimiterFontData::Michroma_ttfSize);
-        return juce::Font (juce::FontOptions (tf).withHeight (size));
+        static std::map<const char*, juce::Typeface::Ptr> cache;
+        auto it = cache.find (data);
+        if (it == cache.end()) it = cache.emplace (data, loadTypeface (data, size)).first;
+        return juce::Font (juce::FontOptions (it->second).withHeight (h));
+    }
+    juce::Font titleFont (float s)  { return fontFrom (DarkLimiterFontData::JostBold_ttf, DarkLimiterFontData::JostBold_ttfSize, s); }
+    juce::Font labelFont (float s)  { return fontFrom (DarkLimiterFontData::JostSemiBold_ttf, DarkLimiterFontData::JostSemiBold_ttfSize, s); }
+    juce::Font numberFont (float s) { return fontFrom (DarkLimiterFontData::DSEG7ClassicBold_ttf, DarkLimiterFontData::DSEG7ClassicBold_ttfSize, s); }
+
+    // Tapa de fader grafito (estilo consola) con grano, ranuras de agarre en relieve y línea central menta.
+    // Se pinta una vez a 4x y se reutiliza.
+    juce::Image makeCapImage()
+    {
+        const int S = 4, W = 26 * S, H = 54 * S;
+        juce::Image img (juce::Image::ARGB, W, H, true);
+        {
+            juce::Graphics g (img);
+            const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) W, (float) H);
+            // mitad superior algo más clara que la inferior
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff343a41), 0.0f, 0.0f, juce::Colour (0xff2a3036), 0.0f, (float) H * 0.5f, false));
+            g.fillRoundedRectangle (r, 3.0f * S);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff24292e), 0.0f, (float) H * 0.5f, juce::Colour (0xff1b1f23), 0.0f, (float) H, false));
+            g.fillRect (0.0f, (float) H * 0.5f, (float) W, (float) H * 0.5f - 3.0f * S);
+            g.fillRoundedRectangle (0.0f, (float) H - 8.0f * S, (float) W, 8.0f * S, 3.0f * S);
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i < 5; ++i)
+                {
+                    const float dy = (3.5f + (float) i * 3.0f) * (float) S;
+                    const float y = side == 0 ? dy : (float) H - dy - 3.4f * S - 0.0f;
+                    g.setColour (juce::Colour (0xff111417));
+                    g.fillRect (5.0f * S, y, (float) W - 10.0f * S, 1.1f * S);
+                    g.setColour (juce::Colour (0xff4a5259));
+                    g.fillRect (5.0f * S, y + 1.1f * S, (float) W - 10.0f * S, 0.6f * S);
+                }
+            g.setColour (cyan);
+            g.fillRect (1.0f * S, (float) H * 0.5f - 1.5f * S, (float) W - 2.0f * S, 3.0f * S);
+            g.setColour (juce::Colour (0xff4a5258));
+            g.drawRoundedRectangle (r.reduced (0.5f * S), 3.0f * S, 1.0f * S);
+        }
+        juce::Random rnd (7);
+        juce::Image::BitmapData bd (img, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                auto px = bd.getPixelColour (x, y);
+                if (px.getAlpha() == 0) continue;
+                const float n = (rnd.nextFloat() - 0.5f) * 0.05f;
+                bd.setPixelColour (x, y, n >= 0.0f ? px.brighter (n * 1.6f) : px.darker (-n * 1.6f));
+            }
+        return img;
     }
 
-    juce::Font numberFont (float size)
-    {
-        static juce::Typeface::Ptr tf = loadTypeface (DarkLimiterFontData::BarlowSemiBold_ttf, DarkLimiterFontData::BarlowSemiBold_ttfSize);
-        return juce::Font (juce::FontOptions (tf).withHeight (size));
-    }
-
-    juce::Font labelFont (float size)
-    {
-        static juce::Typeface::Ptr tf = loadTypeface (DarkLimiterFontData::BarlowMedium_ttf, DarkLimiterFontData::BarlowMedium_ttfSize);
-        return juce::Font (juce::FontOptions (tf).withHeight (size));
-    }
 }
 
 //==============================================================================
@@ -39,18 +78,19 @@ void LimiterLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     const float cx = (float) x + (float) width * 0.5f;
     const float top = (float) y + (float) thumbHalf, bottom = (float) (y + height - thumbHalf);
 
+    // ranura oscura, hundida
+    g.setColour (juce::Colour (0xff05070b));
+    g.fillRoundedRectangle (cx - 3.0f, top - 4.0f, 6.0f, bottom - top + 8.0f, 2.0f);
     g.setColour (juce::Colour (0xff1b2230));
-    g.fillRoundedRectangle (cx - 2.5f, top - 3.0f, 5.0f, bottom - top + 6.0f, 2.5f);
-    g.setColour (cyan.withAlpha (0.85f));
-    g.fillRoundedRectangle (cx - 2.5f, sliderPos, 5.0f, bottom + 3.0f - sliderPos, 2.5f);
+    g.drawRoundedRectangle (cx - 3.0f, top - 4.0f, 6.0f, bottom - top + 8.0f, 2.0f, 1.0f);
+    g.setColour (cyan.withAlpha (0.75f));
+    g.fillRect (cx - 1.0f, sliderPos, 2.0f, bottom + 2.0f - sliderPos);
 
-    juce::Rectangle<float> cap (cx - 20.0f, sliderPos - (float) thumbHalf, 40.0f, (float) thumbHalf * 2.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 8, { 0, 3 }).drawForRectangle (g, cap.toNearestInt());
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xffeef1f6), cap.getX(), cap.getY(),
-                                             juce::Colour (0xffaab1bf), cap.getX(), cap.getBottom(), false));
-    g.fillRoundedRectangle (cap, 5.0f);
-    g.setColour (juce::Colour (0xff0b0e14));
-    g.fillRoundedRectangle (cap.getX() + 6.0f, cap.getCentreY() - 1.2f, cap.getWidth() - 12.0f, 2.4f, 1.2f);
+    // tapa de fader de consola (estilo SSL): se pinta una vez en una imagen con textura y se reutiliza
+    juce::Rectangle<float> cap (cx - 13.0f, sliderPos - (float) thumbHalf, 26.0f, (float) thumbHalf * 2.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 10, { 0, 4 }).drawForRectangle (g, cap.toNearestInt());
+    static const juce::Image capImg = makeCapImage();
+    g.drawImage (capImg, cap, juce::RectanglePlacement::stretchToFit);
 }
 
 void LimButton::paintButton (juce::Graphics& g, bool over, bool)
@@ -66,7 +106,7 @@ void LimButton::paintButton (juce::Graphics& g, bool over, bool)
     g.setColour (on ? cyan : juce::Colour (0xff3a4355));
     g.fillEllipse (led.x - 3.5f, led.y - 3.5f, 7.0f, 7.0f);
     g.setColour (on ? ink : grey);
-    g.setFont (numberFont (14.0f).withExtraKerningFactor (0.08f));
+    g.setFont (labelFont (14.0f).withExtraKerningFactor (0.1f));
     g.drawText (getButtonText(), b.withTrimmedLeft (24.0f), juce::Justification::centred, false);
 }
 
@@ -107,21 +147,23 @@ DarkLimiterAudioProcessorEditor::~DarkLimiterAudioProcessorEditor()
 
 void DarkLimiterAudioProcessorEditor::resized()
 {
-    thresholdFader.setBounds (50, 96, 60, 340);
-    outputFader.setBounds (690, 96, 60, 340);
+    thresholdFader.setBounds (50, 88, 60, 414);
+    outputFader.setBounds (690, 88, 60, 414);
     graphBox = { 190.0f, 78.0f, 420.0f, 220.0f };
-    tilesBox = { 190.0f, 316.0f, 420.0f, 104.0f };
+    tilesBox = { 190.0f, 312.0f, 420.0f, 96.0f };
     btnIn.setBounds (kW - 116, 14, 90, 30);
 }
 
 void DarkLimiterAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    if (! modeBox.contains (e.getPosition())) return;
+    int hit = -1;
+    for (int i = 0; i < 2; ++i)
+        if (modeButton (i).contains (e.position)) hit = i;
+    if (hit < 0) return;
     if (auto* prm = processor.apvts.getParameter ("mode"))
     {
-        const int cur = juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load());
         prm->beginChangeGesture();
-        prm->setValueNotifyingHost (prm->convertTo0to1 ((float) ((cur + 1) % 3)));
+        prm->setValueNotifyingHost (prm->convertTo0to1 ((float) hit));
         prm->endChangeGesture();
     }
 }
@@ -158,7 +200,7 @@ void DarkLimiterAudioProcessorEditor::drawFaderScale (juce::Graphics& g, const j
         const float y = top + (maxV - v) / (maxV - minV) * (bottom - top);
         const bool major = std::abs (std::fmod (std::abs (v) + 0.001f, labelStep)) < 0.01f;
         g.setColour (grey.withAlpha (major ? 0.9f : 0.45f));
-        const float x0 = cx + dir * 26.0f, x1 = x0 + dir * (major ? 8.0f : 4.0f);
+        const float x0 = cx + dir * 21.0f, x1 = x0 + dir * (major ? 8.0f : 4.0f);
         g.drawLine (x0, y, x1, y, 1.0f);
         if (major)
         {
@@ -209,17 +251,26 @@ void DarkLimiterAudioProcessorEditor::drawGraph (juce::Graphics& g)
     const float step = gr.getWidth() / (float) (n - 1);
     const float x0 = gr.getRight() - step * (float) ((int) pkHist.size() - 1);
 
+    // espectro de barras segmentadas: historial del pico de salida (como en el diseño menta)
     if (pkHist.size() > 1)
     {
-        juce::Path p;
-        p.startNewSubPath (x0, gr.getBottom());
-        for (size_t i = 0; i < pkHist.size(); ++i)
-            p.lineTo (x0 + step * (float) i, yOf (pkHist[i]));
-        p.lineTo (gr.getRight(), gr.getBottom());
-        p.closeSubPath();
-        g.setGradientFill (juce::ColourGradient (cyan.withAlpha (0.55f), 0.0f, gr.getY(),
-                                                 cyan.withAlpha (0.08f), 0.0f, gr.getBottom(), false));
-        g.fillPath (p);
+        constexpr int cols = 64;
+        const float colW = gr.getWidth() / (float) cols;
+        for (int c = 0; c < cols; ++c)
+        {
+            // cada columna toma el máximo de su tramo del historial
+            const size_t i1 = (size_t) ((float) (c + 1) / (float) cols * (float) pkHist.size());
+            const size_t i0 = (size_t) ((float) c / (float) cols * (float) pkHist.size());
+            float v = -100.0f;
+            for (size_t i = i0; i < std::min (i1 + 1, pkHist.size()); ++i) v = juce::jmax (v, pkHist[i]);
+            const float top = yOf (v);
+            for (float y = top; y < gr.getBottom() - 2.0f; y += 4.0f)
+            {
+                const float f = juce::jlimit (0.0f, 1.0f, (y - top) / (gr.getHeight() * 0.9f));
+                g.setColour (cyan.interpolatedWith (juce::Colour (0xff0a3d2e), f));
+                g.fillRect (gr.getX() + (float) c * colW, y, colW - 2.2f, 2.6f);
+            }
+        }
     }
     if (grHist.size() > 1)
     {
@@ -285,33 +336,38 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
 
     // versión (barra superior) + modo del clipper (centrado bajo los medidores; clic para cambiarlo)
     {
-        static const char* names[3] = { "GOLD SUAVE", "GOLD MEDIO", "GOLD CLIP" };
-        const int mode = juce::jlimit (0, 2, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
-        g.setFont (numberFont (12.0f).withExtraKerningFactor (0.08f));
+        static const char* names[2] = { "1", "2" };
+        const int mode = juce::jlimit (0, 1, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
+        g.setFont (labelFont (12.0f).withExtraKerningFactor (0.08f));
         g.setColour (grey);
-        g.drawText ("v1.7", (int) w - 24 - 120 - 100, 16, 100, 28, juce::Justification::centredRight, false);
+        g.drawText ("v2.0", (int) w - 24 - 120 - 100, 16, 100, 28, juce::Justification::centredRight, false);
 
         const auto mb = modeBox.toFloat();
-        g.setColour (panel);
-        g.fillRoundedRectangle (mb, 8.0f);
-        g.setColour (line);
-        g.drawRoundedRectangle (mb, 8.0f, 1.0f);
         g.setColour (grey);
-        g.setFont (labelFont (10.0f).withExtraKerningFactor (0.25f));
-        g.drawText ("MODO  (CLIC PARA CAMBIAR)", mb.withTrimmedTop (4.0f).withHeight (14.0f), juce::Justification::centred, false);
-        g.setColour (cyan);
-        g.setFont (titleFont (15.0f).withExtraKerningFactor (0.12f));
-        g.drawText (names[mode], mb.withTrimmedTop (18.0f).withHeight (20.0f), juce::Justification::centred, false);
+        g.setFont (labelFont (10.0f).withExtraKerningFactor (0.3f));
+        g.drawText ("MODO", mb.withHeight (14.0f), juce::Justification::centred, false);
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto pill = modeButton (i);
+            const bool on = (mode == i);
+            g.setColour (on ? cyan : panel);
+            g.fillRoundedRectangle (pill, 8.0f);
+            g.setColour (on ? cyan : line);
+            g.drawRoundedRectangle (pill, 8.0f, 1.2f);
+            g.setColour (on ? bg : grey);
+            g.setFont (titleFont (16.0f));
+            g.drawText (names[i], pill, juce::Justification::centred, false);
+        }
     }
 
     drawGraph (g);
 
     const bool valid = lufsShown > -69.0f;
     const float tw = (tilesBox.getWidth() - 20.0f) / 3.0f;
-    drawTile (g, tilesBox.withWidth (tw), "SHORT TERM", valid ? juce::String (lufsShown, 1) : juce::String ("-inf"), "LUFS", cyan);
+    drawTile (g, tilesBox.withWidth (tw), "SHORT TERM", valid ? juce::String (lufsShown, 1) : juce::String ("--.-"), "LUFS", cyan);
     drawTile (g, tilesBox.withWidth (tw).translated (tw + 10.0f, 0.0f), "CLIPPING", juce::String (grSmoothed, 1), "dB", pink);
     drawTile (g, tilesBox.withWidth (tw).translated ((tw + 10.0f) * 2.0f, 0.0f), "OUTPUT PEAK",
-              peakSmoothed > -69.0f ? juce::String (peakSmoothed, 1) : juce::String ("-inf"), "dBFS",
+              peakSmoothed > -69.0f ? juce::String (peakSmoothed, 1) : juce::String ("--.-"), "dBFS",
               peakSmoothed > -0.05f ? pink : green);
 
     // faders
@@ -327,14 +383,17 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
     {
         const float cx = (float) s.getBounds().getCentreX();
         g.setColour (grey);
-        g.setFont (labelFont (12.0f).withExtraKerningFactor (0.25f));
-        g.drawText (name, juce::Rectangle<float> (140.0f, 18.0f).withCentre ({ cx, 76.0f }), juce::Justification::centred, false);
+        g.setFont (labelFont (12.0f).withExtraKerningFactor (0.2f));
+        g.drawText (name, juce::Rectangle<float> (140.0f, 18.0f).withCentre ({ cx, 70.0f }), juce::Justification::centred, false);
         g.setColour (ink);
-        g.setFont (numberFont (20.0f));
-        g.drawText (value, juce::Rectangle<float> (120.0f, 24.0f).withCentre ({ cx, 456.0f }), juce::Justification::centred, false);
+        g.setFont (numberFont (22.0f));
+        g.drawText (value, juce::Rectangle<float> (70.0f, 28.0f).withCentre ({ cx - 14.0f, 520.0f }), juce::Justification::centredRight, false);
+        g.setFont (labelFont (12.0f).withExtraKerningFactor (0.1f));
+        g.setColour (grey);
+        g.drawText ("dB", juce::Rectangle<float> (26.0f, 28.0f).withCentre ({ cx + 34.0f, 521.0f }), juce::Justification::centredLeft, false);
     };
-    drawFaderTitle (thresholdFader, "THRESHOLD", juce::String (thresholdFader.getValue(), 1) + " dB");
-    drawFaderTitle (outputFader, "OUTPUT", juce::String (outputFader.getValue(), 1) + " dB");
+    drawFaderTitle (thresholdFader, "THRESHOLD", juce::String (thresholdFader.getValue(), 1));
+    drawFaderTitle (outputFader, "OUTPUT", juce::String (outputFader.getValue(), 1));
 
     g.setColour (juce::Colour (0xff4b5466));
     g.setFont (labelFont (10.0f).withExtraKerningFactor (0.3f));

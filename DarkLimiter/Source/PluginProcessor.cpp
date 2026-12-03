@@ -28,7 +28,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkLimiterAudioProcessor::c
 
     // Dureza del clipper: 1 Suave (rodilla amplia), 2 Medio, 3 Duro (casi recorte recto)
     layout.add (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "Gold Suave", "Gold Medio", "Gold Clip" }, 0));
+        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "1", "2" }, 0));
 
     return layout;
 }
@@ -61,6 +61,7 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 
     // v1.6: sin limitador dinámico. El umbral solo sube la ganancia y un clipper suave con sobremuestreo 4x
     // recorta en el techo (output). Latencia fija de 16 muestras.
+    clipper.prepare (sr);
     clipper.reset();
     appliedMode = -1;
     applyMode (juce::roundToInt (modeParam->load()));
@@ -83,16 +84,11 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 
 void DarkLimiterAudioProcessor::applyMode (int mode)
 {
-    mode = juce::jlimit (0, 2, mode);
+    mode = juce::jlimit (0, 1, mode);
     if (mode == appliedMode) return;
     appliedMode = mode;
-    switch (mode)
-    {
-        // (rodilla, saturación impar, 2º armónico): carácter conversor Lavry Gold / ASH2
-        case 0:  clipKnee = 0.55f; clipper.setColor (0.35f, 0.020f, sampleRate); break;  // Gold Suave: saturación blanda
-        case 1:  clipKnee = 0.80f; clipper.setColor (0.20f, 0.015f, sampleRate); break;  // Gold Medio
-        default: clipKnee = 0.95f; clipper.setColor (0.08f, 0.010f, sampleRate); break;  // Gold Clip: casi recorte (tipo MX clip)
-    }
+    // Solo cambia la rodilla del clipper (el clipper no toca nada por debajo de ella)
+    clipKnee = mode == 0 ? 0.70f : 0.92f;
 }
 
 void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -138,10 +134,11 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
 
             // ganancia + clipper suave (sin ataque ni release)
             float wl, wr;
-            clipper.process (s[0] * g, s[1] * g, 1.0f, clipKnee, wl, wr);   // clipper fijo a 0 dBFS
+            // orden: 1) ganancia limpia (solo multiplicar, como un mixtool)  2) clipper a 0 dBFS  3) output
+            clipper.process (s[0] * g, s[1] * g, 1.0f, clipKnee, wl, wr);
 
             // seguro final: nunca por encima del techo
-            wl = juce::jlimit (-1.0f, 1.0f, wl) * c;   // c = nivel de salida (solo baja)
+            wl = juce::jlimit (-1.0f, 1.0f, wl) * c;   // seguro a 0 dBFS a la salida del clipper, luego el output (solo baja)
             wr = juce::jlimit (-1.0f, 1.0f, wr) * c;
 
             // recorte aproximado para el medidor: cuánto sobraba por encima del techo

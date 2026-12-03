@@ -5,7 +5,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "" FORCE)
 endif()
 
-project(DarkLimiter VERSION 1.7.0)
+project(DarkLimiter VERSION 2.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,9 +45,9 @@ juce_add_binary_data(DarkLimiterFonts
     HEADER_NAME "DarkLimiterFonts.h"
     NAMESPACE DarkLimiterFontData
     SOURCES
-        Fonts/Michroma.ttf
-        Fonts/BarlowSemiBold.ttf
-        Fonts/BarlowMedium.ttf)
+        Fonts/JostSemiBold.ttf
+        Fonts/JostBold.ttf
+        Fonts/DSEG7ClassicBold.ttf)
 
 target_sources(DarkLimiter PRIVATE
     Source/PluginProcessor.cpp

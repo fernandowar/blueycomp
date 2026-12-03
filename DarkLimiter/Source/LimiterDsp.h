@@ -758,13 +758,30 @@ private:
 };
 
 //==============================================================================
-// Clipper suave con sobremuestreo 4x (FIR lineal de 65 taps). Recorta los picos
-// "pasando" por una curva suave en lugar de bajar la ganancia: conserva la pegada de los
-// transitorios y reduce el bombeo. Latencia: 16 muestras.
+// Clipper suave con sobremuestreo 4x (FIR lineal de 65 taps). Recorta los picos "pasando" por una
+// curva suave en lugar de bajar la ganancia. Es TRANSPARENTE por debajo de la rodilla: la salida es
+// la entrada retrasada (16 muestras) + (camino recortado - camino sin recortar), y esa diferencia es
+// exactamente 0 mientras ningún pico supere la rodilla, así que el audio pasa bit a bit sin filtros.
 class SoftClipper4x
 {
 public:
     static constexpr int kLatency = 16;
+
+    // Dual mono "analógico": cada canal recorta por su cuenta (artefactos distintos en L y R) con
+    // tolerancias propias y una deriva lenta de la rodilla / techo / simetría, como la fuente de
+    // alimentación de un equipo real. Nada de esto actúa por debajo de la rodilla.
+    void prepare (double sr)
+    {
+        ctrlPeriod = std::max (1, (int) (sr / 1500.0));              // control a ~1.5 kHz
+        const double cr = sr / (double) ctrlPeriod;
+        const float hz[2][3] = { { 0.23f, 0.71f, 0.11f }, { 0.19f, 0.83f, 0.13f } };
+        for (int ch = 0; ch < 2; ++ch)
+            for (int k = 0; k < 3; ++k)
+                drift[ch][k].prepare (cr, hz[ch][k], 0x5EED0u + (unsigned) (ch * 17 + k * 5 + 1));
+        dcK = 1.0f - std::exp (-2.0f * kPi * 5.0f / (float) sr);
+        ctrlCount = 0;
+        updateControl();
+    }
 
     SoftClipper4x()
     {
@@ -784,62 +801,53 @@ public:
     {
         for (auto& v : xin) std::fill (v, v + kXLen, 0.0f);
         for (auto& v : cbuf) std::fill (v, v + kCLen, 0.0f);
+        for (auto& v : lbuf) std::fill (v, v + kCLen, 0.0f);
         xPos = 0; cPos = 0;
+        dcState[0] = dcState[1] = 0.0f;
     }
 
-    // ceiling lineal; knee 0..1 (fracción del techo donde empieza la curva)
-    // color (estilo conversor Lavry Gold / ASH2): oddAmt mezcla una saturación suave tipo tanh (armónicos impares),
-    // evenAmt añade un poco de 2º armónico (con filtro de continua). Todo a 4x, antes del recorte.
-    void setColor (float oddAmt, float evenAmt, double sr)
-    {
-        odd = oddAmt; even = evenAmt;
-        dcK = 1.0f - std::exp (-2.0f * kPi * 5.0f / (float) (sr * 4.0));
-    }
-
+    // ceiling lineal; kneeFrac 0..1 (fracción del techo donde empieza la curva)
     void process (float inL, float inR, float ceiling, float kneeFrac, float& outL, float& outR)
     {
         const float in[2] = { inL, inR };
         float out[2];
-        const float T = ceiling * kneeFrac;
+        if (--ctrlCount <= 0) { ctrlCount = ctrlPeriod; kneeBase = kneeFrac; updateControl(); }
         for (int ch = 0; ch < 2; ++ch)
         {
-            // entrada en el historial (polifásico: x[n-j])
+            const float cch = ceiling * ceilCh[ch];
+            const float Tp = cch * kneeP[ch], Tn = cch * kneeN[ch];
             xin[ch][xPos] = in[ch];
-            float up[4];
             for (int p = 0; p < 4; ++p)
             {
                 float y = 0.0f;
-                // y_up[4n+p] = 4 * sum_j h[4j+p] x[n-j]
                 for (int j = 0, i = p; i < kN; ++j, i += 4)
                     y += h[i] * xin[ch][(xPos - j + kXLen) % kXLen];
-                up[p] = 4.0f * y;
-            }
-            // clip suave a 4x
-            for (int p = 0; p < 4; ++p)
-            {
-                {
-                    float u = up[p] / ceiling;
-                    const float sq = u * u;
-                    dc[ch] += dcK * (sq - dc[ch]);
-                    u += even * (sq - dc[ch]);
-                    u = (1.0f - odd) * u + odd * std::tanh (u);
-                    up[p] = u * ceiling;
-                }
-                const float a = std::abs (up[p]);
-                float v = up[p];
+                const float up = 4.0f * y;
+                const float a = std::abs (up);
+                const float T = up > 0.0f ? Tp : Tn;
+                float v = up;
                 if (a > T)
                 {
-                    const float r = ceiling - T;
-                    v = (up[p] > 0.0f ? 1.0f : -1.0f) * (T + r * std::tanh ((a - T) / r));
+                    const float r = cch - T;
+                    v = (up > 0.0f ? 1.0f : -1.0f) * (T + r * std::tanh ((a - T) / r));
                 }
+                lbuf[ch][(cPos + p) % kCLen] = up;
                 cbuf[ch][(cPos + p) % kCLen] = v;
             }
-            // decimación: filtra a 4x y toma la muestra 4n
-            float y = 0.0f;
-            const int m = (cPos + 0) % kCLen; // posición de la muestra 4n
+            float yc = 0.0f, yl = 0.0f;
+            const int m = cPos % kCLen;
             for (int i = 0; i < kN; ++i)
-                y += h[i] * cbuf[ch][((m - i) % kCLen + kCLen) % kCLen];
-            out[ch] = y;
+            {
+                const int idx = ((m - i) % kCLen + kCLen) % kCLen;
+                yc += h[i] * cbuf[ch][idx];
+                yl += h[i] * lbuf[ch][idx];
+            }
+            const float dry = xin[ch][(xPos - kLatency + kXLen) % kXLen];
+            // diferencia por recorte (0 exacto mientras no hay recorte) sin continua
+            float dlt = yc - yl;
+            dcState[ch] += dcK * (dlt - dcState[ch]);
+            if (std::abs (dcState[ch]) < 1.0e-9f) dcState[ch] = 0.0f;
+            out[ch] = dry + (dlt - dcState[ch]);
         }
         xPos = (xPos + 1) % kXLen;
         cPos = (cPos + 4) % kCLen;
@@ -848,13 +856,45 @@ public:
     }
 
 private:
+    struct Drift
+    {
+        void prepare (double controlRate, float hz, unsigned seed)
+        {
+            state = seed * 2654435761u + 12345u;
+            period = std::max (1, (int) (controlRate / (2.0 * hz)));
+            coeff = (float) (1.0 - std::exp (-6.283185307 * hz / controlRate));
+            counter = 0; target = rnd(); s1 = s2 = target;
+        }
+        float next() { if (--counter <= 0) { counter = period; target = rnd(); } s1 += coeff * (target - s1); s2 += coeff * (s1 - s2); return s2; }
+        float rnd() { state = state * 1664525u + 1013904223u; return (float) (state >> 8) / 8388608.0f - 1.0f; }
+        unsigned state = 1; int period = 1, counter = 0; float coeff = 0.1f, target = 0, s1 = 0, s2 = 0;
+    };
+
+    void updateControl()
+    {
+        // tolerancias fijas: L = nominal, R un poco distinta (rodilla algo más baja, techo -0.03 dB)
+        static const float tolKnee[2] = { 1.00f, 0.92f }, tolCeil[2] = { 1.0f, 0.9965f };
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float a = drift[ch][0].next(), b = drift[ch][1].next(), c = drift[ch][2].next();
+            const float k = kneeBase * tolKnee[ch] * (1.0f + 0.12f * (0.7f * a + 0.3f * b));   // +-12 %
+            const float asym = 0.08f * (0.6f * b + 0.4f * c);                                  // +-8 % entre + y -
+            kneeP[ch] = std::min (0.985f, k * (1.0f + asym));
+            kneeN[ch] = std::min (0.985f, k * (1.0f - asym));
+            ceilCh[ch] = tolCeil[ch] * (1.0f - 0.0015f * (0.5f + 0.5f * c));                    // hasta -0.013 dB
+        }
+    }
+
+    Drift drift[2][3];
+    int ctrlPeriod = 32, ctrlCount = 0;
+    float kneeBase = 0.8f, kneeP[2] = { 0.8f, 0.8f }, kneeN[2] = { 0.8f, 0.8f }, ceilCh[2] = { 1.0f, 1.0f };
+    float dcK = 0.0f, dcState[2] = { 0.0f, 0.0f };
     static constexpr int kN = 65, kC = 32;
-    static constexpr int kXLen = 32;       // >= 17 muestras de historial
-    static constexpr int kCLen = 128;      // >= 65 + 4
+    static constexpr int kXLen = 32;
+    static constexpr int kCLen = 128;
     float h[kN];
     float xin[2][kXLen];
-    float cbuf[2][kCLen];
-    float odd = 0.0f, even = 0.0f, dcK = 0.0f, dc[2] = { 0.0f, 0.0f };
+    float cbuf[2][kCLen], lbuf[2][kCLen];
     int xPos = 0, cPos = 0;
 };
 } // namespace limdsp
