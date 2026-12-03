@@ -50,7 +50,7 @@ private:
     double sampleRate = 44100.0;
     int latencySamples = 0;
 
-    limdsp::LinkableStage<limdsp::LookaheadStage> stage1; // transparente: lookahead 7 ms, release 6-30 ms adaptativo, graves más lentos
+    limdsp::LinkableStage<limdsp::LookaheadStage> stage1; // lookahead 4 ms, release adaptativo según el modo, graves más lentos
     limdsp::LinkableStage<limdsp::LookaheadStage> stage2; // seguridad: 1.5 ms, casi no actúa
 
     static constexpr int kChunk = 512;
@@ -67,6 +67,9 @@ private:
     std::atomic<float>* truePeakParam = nullptr;
     std::atomic<float>* bypassParam = nullptr;
     std::atomic<float>* unlinkParam = nullptr;
+    std::atomic<float>* modeParam = nullptr;
+    int appliedMode = -1;
+    void applyMode (int mode);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DarkLimiterAudioProcessor)
 };

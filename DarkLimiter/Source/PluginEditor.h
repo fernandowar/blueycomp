@@ -48,6 +48,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     void timerCallback() override;
@@ -76,6 +77,7 @@ private:
     std::deque<float> grHist, pkHist; // 30 Hz, ~10 s
 
     juce::Rectangle<float> graphBox, tilesBox;
+    juce::Rectangle<int> modeBox { 24, 462, 330, 26 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DarkLimiterAudioProcessorEditor)
 };

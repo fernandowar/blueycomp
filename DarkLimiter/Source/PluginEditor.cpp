@@ -126,6 +126,18 @@ void DarkLimiterAudioProcessorEditor::resized()
     btnIn.setBounds (kW - 116, 14, 90, 30);
 }
 
+void DarkLimiterAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
+{
+    if (! modeBox.contains (e.getPosition())) return;
+    if (auto* prm = processor.apvts.getParameter ("mode"))
+    {
+        const int cur = juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load());
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 ((float) ((cur + 1) % 3)));
+        prm->endChangeGesture();
+    }
+}
+
 void DarkLimiterAudioProcessorEditor::timerCallback()
 {
     const float grTarget = processor.gainReductionDb.load();
@@ -283,6 +295,18 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (grey);
     g.setFont (labelFont (11.0f).withExtraKerningFactor (0.25f));
     g.drawText ("MASTERING LIMITER", 262, 16, 200, 28, juce::Justification::centredLeft);
+
+    // versión + modo del limitador (clic en el modo para cambiarlo)
+    {
+        static const char* names[3] = { "TRANSPARENTE", "PUNCH", "SUAVE" };
+        const int mode = juce::jlimit (0, 2, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
+        g.setFont (numberFont (13.0f).withExtraKerningFactor (0.08f));
+        g.setColour (grey);
+        g.drawText ("v1.2", modeBox.withWidth (50), juce::Justification::centredLeft, false);
+        g.setColour (cyan);
+        g.drawText (juce::String ("MODO: ") + names[mode] + "  (clic para cambiar)", modeBox.withTrimmedLeft (56),
+                    juce::Justification::centredLeft, false);
+    }
 
     drawGraph (g);
 

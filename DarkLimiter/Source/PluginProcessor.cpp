@@ -26,6 +26,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkLimiterAudioProcessor::c
     layout.add (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "unlink", 1 }, "Unlink", false));
 
+    // Carácter del release: 1 Transparente, 2 Punch, 3 Suave (el lookahead es el mismo en los tres)
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "Transparente", "Punch", "Suave" }, 0));
+
     return layout;
 }
 
@@ -40,6 +44,7 @@ DarkLimiterAudioProcessor::DarkLimiterAudioProcessor()
     truePeakParam  = apvts.getRawParameterValue ("truepeak");
     bypassParam    = apvts.getRawParameterValue ("bypass");
     unlinkParam    = apvts.getRawParameterValue ("unlink");
+    modeParam      = apvts.getRawParameterValue ("mode");
 }
 
 bool DarkLimiterAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -54,12 +59,12 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 {
     sampleRate = sr;
 
-    // Etapa 1 (transparente): lookahead 7 ms = ataque lento y suave (kernel triangular), release adaptativo
-    //          de 6 ms (picos aislados) a 30 ms (limitación sostenida) y, por debajo de 140 Hz, el release
-    //          de la ganancia es más lento (90 ms) para no modular los graves. Sin saturación.
+    // Etapa 1: lookahead 4 ms (ataque suave, kernel triangular) + release adaptativo según el modo
+    //          (ver applyMode). Sin saturación. Por debajo de ~140 Hz la ganancia recupera más lento.
     // Etapa 2: lookahead 1.5 ms, release 60 ms: red de seguridad (True Peak) que casi no actúa.
-    stage1.prepare (sr, 7.0f, 6.0f, 30.0f);
-    stage1.setLowBandSlow (140.0f, 90.0f);
+    stage1.prepare (sr, 4.0f, 3.0f, 20.0f);
+    appliedMode = -1;
+    applyMode (juce::roundToInt (modeParam->load()));
     stage2.prepare (sr, 1.5f, 60.0f, 60.0f);
     lufs.prepare (sr);
 
@@ -78,6 +83,19 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
     wetMix.setCurrentAndTargetValue (bypassParam->load() > 0.5f ? 0.0f : 1.0f);
 }
 
+void DarkLimiterAudioProcessor::applyMode (int mode)
+{
+    mode = juce::jlimit (0, 2, mode);
+    if (mode == appliedMode) return;
+    appliedMode = mode;
+    switch (mode)
+    {
+        case 0:  stage1.setRelease (3.0f, 20.0f); stage1.setLowBandSlow (140.0f, 70.0f); break; // Transparente
+        case 1:  stage1.setRelease (2.0f, 10.0f); stage1.setLowBandSlow (140.0f, 0.0f);  break; // Punch: la caja no se hunde
+        default: stage1.setRelease (6.0f, 35.0f); stage1.setLowBandSlow (140.0f, 90.0f); break; // Suave
+    }
+}
+
 void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -92,6 +110,7 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     const bool truePeak = truePeakParam->load() > 0.5f;
 
     const bool unlink = unlinkParam->load() > 0.5f;
+    applyMode (juce::roundToInt (modeParam->load()));
 
     float* chL = buffer.getWritePointer (0);
     float* chR = numCh > 1 ? buffer.getWritePointer (1) : nullptr;

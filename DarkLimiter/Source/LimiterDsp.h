@@ -69,6 +69,9 @@ public:
     // Retardo total de la etapa en muestras
     int latency() const { return la - 1 + kDetDelay; }
 
+    // Cambia el rango de release al vuelo (no toca los buffers)
+    void setRelease (float relMinMs, float relMaxMs) { relMin = relMinMs; relMax = relMaxMs; }
+
     // Graves con release más lento (menos distorsión de modulación en graves).
     // fc: frecuencia de corte; ms: release del gain de graves (0 = desactivado).
     void setLowBandSlow (float fcHz, float ms)
@@ -496,6 +499,8 @@ public:
     int latency() const { return linked.latency(); }
 
     // Reenvía el release lento de graves a las tres instancias (solo para etapas que lo tengan)
+    void setRelease (float a, float b) { linked.setRelease (a, b); left.setRelease (a, b); right.setRelease (a, b); }
+
     void setLowBandSlow (float fcHz, float ms)
     {
         linked.setLowBandSlow (fcHz, ms);
