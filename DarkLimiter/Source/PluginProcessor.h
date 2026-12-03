@@ -50,15 +50,10 @@ private:
     double sampleRate = 44100.0;
     int latencySamples = 0;
 
-    limdsp::LinkableStage<limdsp::DualStage> stage1;     // lookahead 2 ms, release rápido + cola lenta
-    limdsp::LinkableStage<limdsp::LookaheadStage> stage2; // seguridad: 1 ms, fija el techo
+    limdsp::LinkableStage<limdsp::LookaheadStage> stage1; // transparente: lookahead 7 ms, release 6-30 ms adaptativo, graves más lentos
+    limdsp::LinkableStage<limdsp::LookaheadStage> stage2; // seguridad: 1.5 ms, casi no actúa
 
-    // Saturación (la misma del Dark VCA) con sobremuestreo 4x contra aliasing
     static constexpr int kChunk = 512;
-    juce::dsp::Oversampling<float> oversampler { 2, 2, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true };
-    juce::AudioBuffer<float> satBuf;
-    float dcX[2] { 0.0f, 0.0f }, dcY[2] { 0.0f, 0.0f };
-    float dcCoeff = 0.999f;
     limdsp::LufsShortTerm lufs;
 
     // Copia seca retrasada (bypass sin clics y alineado con la latencia)

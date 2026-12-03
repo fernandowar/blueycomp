@@ -495,6 +495,14 @@ public:
     }
     int latency() const { return linked.latency(); }
 
+    // Reenvía el release lento de graves a las tres instancias (solo para etapas que lo tengan)
+    void setLowBandSlow (float fcHz, float ms)
+    {
+        linked.setLowBandSlow (fcHz, ms);
+        left.setLowBandSlow (fcHz, ms);
+        right.setLowBandSlow (fcHz, ms);
+    }
+
     void process (float inL, float inR, float ceiling, bool truePeak, bool unlink, float& outL, float& outR)
     {
         float l1, r1, l2, r2, t1, t2;

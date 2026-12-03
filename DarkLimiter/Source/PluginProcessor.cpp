@@ -54,22 +54,16 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 {
     sampleRate = sr;
 
-    // Etapa 1: limitador de dos constantes de tiempo (lookahead 2 ms, release rápido 1.5 ms que sigue el
-    //          recorte necesario y conserva el cuerpo de los transitorios + cola lenta de 40 ms).
-    //          Ajustado contra el Ozone IRC II. Sin clipper, con True Peak y al techo final.
-    // Etapa 2: lookahead 1 ms, release 30 ms: red de seguridad que casi no actúa.
-    stage1.prepare (sr, 2.0f, 1.5f, 40.0f, 0.12f);
-    stage2.prepare (sr, 1.0f, 30.0f, 30.0f);
+    // Etapa 1 (transparente): lookahead 7 ms = ataque lento y suave (kernel triangular), release adaptativo
+    //          de 6 ms (picos aislados) a 30 ms (limitación sostenida) y, por debajo de 140 Hz, el release
+    //          de la ganancia es más lento (90 ms) para no modular los graves. Sin saturación.
+    // Etapa 2: lookahead 1.5 ms, release 60 ms: red de seguridad (True Peak) que casi no actúa.
+    stage1.prepare (sr, 7.0f, 6.0f, 30.0f);
+    stage1.setLowBandSlow (140.0f, 90.0f);
+    stage2.prepare (sr, 1.5f, 60.0f, 60.0f);
     lufs.prepare (sr);
 
-    oversampler.initProcessing ((size_t) kChunk);
-    oversampler.reset();
-    satBuf.setSize (2, kChunk);
-    dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
-    dcCoeff = 1.0f - juce::MathConstants<float>::twoPi * 15.0f / (float) sr;
-
-    const int osLatency = juce::roundToInt (oversampler.getLatencyInSamples());
-    latencySamples = osLatency + stage1.latency() + stage2.latency();
+    latencySamples = stage1.latency() + stage2.latency();
     setLatencySamples (latencySamples);
 
     dryLen = latencySamples + 2;
@@ -104,33 +98,9 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
 
     float maxGr = 0.0f, maxPeak = 0.0f;
 
-    // Saturación del Dark VCA (tanh casi simétrico, ligera asimetría y tolerancia entre
-    // canales), a 4x para evitar aliasing, ANTES de la ganancia de entrada y el limitador.
-    constexpr float kSatDrive = 1.25f;
-    static const float biasCh[2] = { 0.004f, 0.006f };
-    static const float gainCh[2] = { 1.0f, 0.994f };
-
     for (int start = 0; start < numSamples; start += kChunk)
     {
         const int n = juce::jmin (kChunk, numSamples - start);
-
-        for (int i = 0; i < n; ++i)
-        {
-            satBuf.setSample (0, i, chL[start + i]);
-            satBuf.setSample (1, i, chR != nullptr ? chR[start + i] : chL[start + i]);
-        }
-        juce::dsp::AudioBlock<float> block (satBuf);
-        auto sub = block.getSubBlock (0, (size_t) n);
-        auto up = oversampler.processSamplesUp (sub);
-        for (size_t ch = 0; ch < 2; ++ch)
-        {
-            float* d = up.getChannelPointer (ch);
-            const float bias = biasCh[ch], tb = std::tanh (bias);
-            const float norm = 1.0f / (kSatDrive * (1.0f - tb * tb));
-            for (size_t i = 0; i < up.getNumSamples(); ++i)
-                d[i] = (std::tanh (kSatDrive * d[i] * gainCh[ch] + bias) - tb) * norm;
-        }
-        oversampler.processSamplesDown (sub);
 
         for (int i = 0; i < n; ++i)
         {
@@ -141,15 +111,7 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             const float dryL = chL[start + i];
             const float dryR = chR != nullptr ? chR[start + i] : dryL;
 
-            // quita el DC que genera la asimetría de la saturación
-            float s[2] = { satBuf.getSample (0, i), satBuf.getSample (1, i) };
-            for (int ch = 0; ch < 2; ++ch)
-            {
-                const float y = s[ch] - dcX[ch] + dcCoeff * dcY[ch];
-                dcX[ch] = s[ch];
-                dcY[ch] = y;
-                s[ch] = y;
-            }
+            const float s[2] = { dryL, dryR };
 
             // copia seca retrasada por la latencia total
             const int rp = (dryPos + dryLen - latencySamples) % dryLen;
