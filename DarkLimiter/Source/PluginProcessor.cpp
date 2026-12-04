@@ -89,7 +89,7 @@ void DarkLimiterAudioProcessor::applyMode (int mode)
     appliedMode = mode;
     // Solo cambia la rodilla del clipper (el clipper no toca nada por debajo de ella).
     // Modos 1 y 2: con color analógico (tolerancias L/R). Modo 3: transparente, sin tolerancias ni asimetría.
-    clipKnee = mode == 0 ? 0.70f : (mode == 1 ? 0.92f : 0.90f);
+    clipKnee = mode == 0 ? 0.70f : (mode == 1 ? 0.92f : 0.985f);   // modo 3: rodilla lo más alta posible = no toca nada hasta casi 0 dBFS
     clipper.setClean (mode == 2);
 }
 

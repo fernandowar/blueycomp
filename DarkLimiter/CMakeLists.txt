@@ -47,7 +47,8 @@ juce_add_binary_data(DarkLimiterFonts
     SOURCES
         Fonts/JostSemiBold.ttf
         Fonts/JostBold.ttf
-        Fonts/DSEG7ClassicBold.ttf)
+        Fonts/DSEG7ClassicBold.ttf
+        Fonts/ArchivoBold.ttf)
 
 target_sources(DarkLimiter PRIVATE
     Source/PluginProcessor.cpp

@@ -22,6 +22,7 @@ namespace
         return juce::Font (juce::FontOptions (it->second).withHeight (h));
     }
     juce::Font titleFont (float s)  { return fontFrom (DarkLimiterFontData::JostBold_ttf, DarkLimiterFontData::JostBold_ttfSize, s); }
+    juce::Font brandFont (float s)  { return fontFrom (DarkLimiterFontData::ArchivoBold_ttf, DarkLimiterFontData::ArchivoBold_ttfSize, s); }
     juce::Font labelFont (float s)  { return fontFrom (DarkLimiterFontData::JostSemiBold_ttf, DarkLimiterFontData::JostSemiBold_ttfSize, s); }
     juce::Font numberFont (float s) { return fontFrom (DarkLimiterFontData::DSEG7ClassicBold_ttf, DarkLimiterFontData::DSEG7ClassicBold_ttfSize, s); }
 
@@ -73,10 +74,13 @@ namespace
 //==============================================================================
 void LimiterLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
                                            float sliderPos, float, float, juce::Slider::SliderStyle,
-                                           juce::Slider&)
+                                           juce::Slider& slider)
 {
+    juce::ignoreUnused (y, height);
     const float cx = (float) x + (float) width * 0.5f;
-    const float top = (float) y + (float) thumbHalf, bottom = (float) (y + height - thumbHalf);
+    // la ranura cubre exactamente el recorrido de la tapa (de 0 a -20), igual que la escala y los medidores
+    const float pA = (float) slider.getPositionOfValue (slider.getMinimum()), pB = (float) slider.getPositionOfValue (slider.getMaximum());
+    const float top = juce::jmin (pA, pB), bottom = juce::jmax (pA, pB);
 
     // ranura oscura, hundida
     g.setColour (juce::Colour (0xff05070b));
@@ -343,7 +347,7 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (cyan);
     g.fillRoundedRectangle (24.0f, 20.0f, 4.0f, 20.0f, 2.0f);
     g.setColour (ink);
-    g.setFont (titleFont (17.0f).withExtraKerningFactor (0.1f));
+    g.setFont (brandFont (17.0f).withExtraKerningFactor (0.12f));
     g.drawText ("DARK LIMITER", 38, 16, 260, 28, juce::Justification::centredLeft);
     g.setColour (grey);
     g.setFont (labelFont (11.0f).withExtraKerningFactor (0.25f));
