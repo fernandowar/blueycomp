@@ -181,8 +181,11 @@ void DarkLimiterAudioProcessorEditor::timerCallback()
     lufsShown = (lufsShown < -69.0f || lf < -69.0f) ? lf : lufsShown + 0.05f * (lf - lufsShown);
     if (dispPk < -69.0f) dispPk = pk;
 
-    grHist.push_back (grTarget);
-    pkHist.push_back (pk);
+    // el historial guarda valores suavizados (ataque rápido, caída lenta) para que el gráfico fluya
+    pkLine += (pk > pkLine ? 0.45f : 0.12f) * (pk - pkLine);
+    grLine += (grTarget > grLine ? 0.45f : 0.12f) * (grTarget - grLine);
+    grHist.push_back (grLine);
+    pkHist.push_back (pkLine);
     while (grHist.size() > 300) grHist.pop_front();
     while (pkHist.size() > 300) pkHist.pop_front();
     repaint();
@@ -252,42 +255,55 @@ void DarkLimiterAudioProcessorEditor::drawGraph (juce::Graphics& g)
                     juce::Justification::centredLeft, false);
     }
 
-    const int n = 300;
-    const float step = gr.getWidth() / (float) (n - 1);
-    const float x0 = gr.getRight() - step * (float) ((int) pkHist.size() - 1);
 
-    // historial del pico de salida como línea continua con degradado suave debajo
-    if (pkHist.size() > 2)
+    // historial del pico de salida: línea suave con degradado debajo; el tiempo corre de derecha a izquierda
+    auto smoothPath = [] (juce::Path& p, const std::vector<juce::Point<float>>& q, bool moveFirst)
     {
-        juce::Path line2, area;
-        const int pts = 160;
-        const float sx = gr.getWidth() / (float) (pts - 1);
-        for (int k = 0; k < pts; ++k)
+        if (q.empty()) return;
+        if (moveFirst) p.startNewSubPath (q[0]); else p.lineTo (q[0]);
+        for (size_t i = 1; i + 1 < q.size(); ++i)
         {
-            const size_t i1 = std::min (pkHist.size() - 1, (size_t) ((float) (k + 1) / (float) pts * (float) pkHist.size()));
-            const size_t i0 = (size_t) ((float) k / (float) pts * (float) pkHist.size());
-            float v = -100.0f;
-            for (size_t i = i0; i <= i1; ++i) v = juce::jmax (v, pkHist[i]);
-            const float px = gr.getX() + (float) k * sx, py = yOf (v);
-            if (k == 0) { line2.startNewSubPath (px, py); area.startNewSubPath (px, gr.getBottom()); area.lineTo (px, py); }
-            else        { line2.lineTo (px, py); area.lineTo (px, py); }
+            const auto mid = (q[i] + q[i + 1]) * 0.5f;
+            p.quadraticTo (q[i], mid);
         }
+        p.lineTo (q.back());
+    };
+
+    const float stepX = gr.getWidth() / 299.0f;
+    if (pkHist.size() > 3)
+    {
+        std::vector<juce::Point<float>> q;
+        const int sz = (int) pkHist.size();
+        for (int i = 0; i < sz; i += 3)
+            q.push_back ({ gr.getRight() - (float) (sz - 1 - i) * stepX, yOf (pkHist[(size_t) i]) });
+        q.push_back ({ gr.getRight(), yOf (pkHist.back()) });
+
+        juce::Path ln, area;
+        smoothPath (ln, q, true);
+        area = ln;
         area.lineTo (gr.getRight(), gr.getBottom());
+        area.lineTo (q.front().x, gr.getBottom());
         area.closeSubPath();
-        g.setGradientFill (juce::ColourGradient (cyan.withAlpha (0.30f), 0.0f, gr.getY(), cyan.withAlpha (0.0f), 0.0f, gr.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (cyan.withAlpha (0.28f), 0.0f, gr.getY(), cyan.withAlpha (0.0f), 0.0f, gr.getBottom(), false));
         g.fillPath (area);
         g.setColour (cyan);
-        g.strokePath (line2, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (ln, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-    if (grHist.size() > 1)
+    if (grHist.size() > 3)
     {
+        std::vector<juce::Point<float>> q;
+        const int sz = (int) grHist.size();
+        for (int i = 0; i < sz; i += 3)
+            q.push_back ({ gr.getRight() - (float) (sz - 1 - i) * stepX,
+                           gr.getY() + juce::jlimit (0.0f, 12.0f, grHist[(size_t) i]) / 12.0f * gr.getHeight() * 0.5f });
+        q.push_back ({ gr.getRight(), gr.getY() + juce::jlimit (0.0f, 12.0f, grHist.back()) / 12.0f * gr.getHeight() * 0.5f });
+
         juce::Path p;
-        p.startNewSubPath (x0, gr.getY());
-        for (size_t i = 0; i < grHist.size(); ++i)
-            p.lineTo (x0 + step * (float) i, gr.getY() + juce::jlimit (0.0f, 12.0f, grHist[i]) / 12.0f * gr.getHeight() * 0.5f);
+        p.startNewSubPath (q.front().x, gr.getY());
+        smoothPath (p, q, false);
         p.lineTo (gr.getRight(), gr.getY());
         p.closeSubPath();
-        g.setColour (pink.withAlpha (0.55f));
+        g.setColour (pink.withAlpha (0.45f));
         g.fillPath (p);
     }
 

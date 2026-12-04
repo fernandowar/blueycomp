@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include <deque>
+#include <vector>
 
 //==============================================================================
 // Frontal negro cepillado (como Bluey / Dark VCA): dos faders (THRESHOLD de entrada y
@@ -70,7 +71,7 @@ private:
     juce::ParameterAttachment bypassAttachment;
 
     float grSmoothed = 0.0f, peakSmoothed = -100.0f, lufsShown = -100.0f;
-    float dispGr = 0.0f, dispPk = -100.0f;
+    float dispGr = 0.0f, dispPk = -100.0f, pkLine = -100.0f, grLine = 0.0f;
     std::deque<float> grHist, pkHist; // 30 Hz, ~10 s
 
     juce::Rectangle<float> graphBox, tilesBox;
