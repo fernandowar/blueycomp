@@ -71,13 +71,15 @@ private:
     juce::ParameterAttachment bypassAttachment;
 
     float grSmoothed = 0.0f, peakSmoothed = -100.0f, lufsShown = -100.0f;
-    float dispGr = 0.0f, dispPk = -100.0f, pkLine = -100.0f, grLine = 0.0f;
-    std::deque<float> grHist, pkHist; // 30 Hz, ~10 s
+    float dispGr = 0.0f, dispPk = -100.0f;
+    using PeakRec = DarkLimiterAudioProcessor::PeakRec;
+    static constexpr int kHistLen = 1000;     // ~5 s a 200 registros/s
+    std::deque<PeakRec> recHist;
 
     juce::Rectangle<float> graphBox, tilesBox;
     juce::Rectangle<int> modeBox { 190, 418, 420, 52 };
     // dos botones 1 | 2 centrados bajo la etiqueta MODO
-    juce::Rectangle<float> modeButton (int i) const { return { 400.0f - 62.0f + (float) i * 66.0f, 436.0f, 58.0f, 28.0f }; }
+    juce::Rectangle<float> modeButton (int i) const { return { 400.0f - 95.0f + (float) i * 66.0f, 436.0f, 58.0f, 28.0f }; }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DarkLimiterAudioProcessorEditor)
 };

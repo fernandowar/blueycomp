@@ -136,7 +136,7 @@ DarkLimiterAudioProcessorEditor::DarkLimiterAudioProcessorEditor (DarkLimiterAud
     bypassAttachment.sendInitialUpdate();
 
     setSize (kW, kH);
-    startTimerHz (30);
+    startTimerHz (60);
 }
 
 DarkLimiterAudioProcessorEditor::~DarkLimiterAudioProcessorEditor()
@@ -157,7 +157,7 @@ void DarkLimiterAudioProcessorEditor::resized()
 void DarkLimiterAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
     int hit = -1;
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < 3; ++i)
         if (modeButton (i).contains (e.position)) hit = i;
     if (hit < 0) return;
     if (auto* prm = processor.apvts.getParameter ("mode"))
@@ -171,23 +171,26 @@ void DarkLimiterAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 void DarkLimiterAudioProcessorEditor::timerCallback()
 {
     const float grTarget = processor.gainReductionDb.load();
-    grSmoothed += (grTarget > grSmoothed ? 0.6f : 0.12f) * (grTarget - grSmoothed);
+    grSmoothed += (grTarget > grSmoothed ? 0.37f : 0.062f) * (grTarget - grSmoothed);
     const float pk = processor.outputPeakDb.load();
-    peakSmoothed += (pk > peakSmoothed ? 0.8f : 0.10f) * (pk - peakSmoothed);
+    peakSmoothed += (pk > peakSmoothed ? 0.55f : 0.051f) * (pk - peakSmoothed);
     // números de los recuadros: más lentos que los medidores
     const float lf = processor.lufsShortTerm.load();
-    dispGr  += (grTarget > dispGr ? 0.10f : 0.035f) * (grTarget - dispGr);
-    dispPk  += (pk > dispPk ? 0.12f : 0.030f) * (pk - dispPk);
-    lufsShown = (lufsShown < -69.0f || lf < -69.0f) ? lf : lufsShown + 0.05f * (lf - lufsShown);
+    dispGr  += (grTarget > dispGr ? 0.051f : 0.0177f) * (grTarget - dispGr);
+    dispPk  += (pk > dispPk ? 0.062f : 0.0151f) * (pk - dispPk);
+    lufsShown = (lufsShown < -69.0f || lf < -69.0f) ? lf : lufsShown + 0.0253f * (lf - lufsShown);
     if (dispPk < -69.0f) dispPk = pk;
 
-    // el historial guarda valores suavizados (ataque rápido, caída lenta) para que el gráfico fluya
-    pkLine += (pk > pkLine ? 0.45f : 0.12f) * (pk - pkLine);
-    grLine += (grTarget > grLine ? 0.45f : 0.12f) * (grTarget - grLine);
-    grHist.push_back (grLine);
-    pkHist.push_back (pkLine);
-    while (grHist.size() > 300) grHist.pop_front();
-    while (pkHist.size() > 300) pkHist.pop_front();
+    // registros de picos en tiempo real (≈200 por segundo) que manda el audio
+    {
+        PeakRec tmp[512];
+        for (int got; (got = processor.readPeakRecords (tmp, 512)) > 0;)
+            for (int i = 0; i < got; ++i)
+            {
+                recHist.push_back (tmp[i]);
+                if ((int) recHist.size() > kHistLen) recHist.pop_front();
+            }
+    }
     repaint();
 }
 
@@ -215,7 +218,7 @@ void DarkLimiterAudioProcessorEditor::drawFaderScale (juce::Graphics& g, const j
             const float tx = x1 + dir * 3.0f;
             g.setColour (grey);
             g.drawText (juce::String ((int) std::round (v)),
-                        juce::Rectangle<float> (labelsOnLeft ? tx - 30.0f : tx, y - 8.0f, 30.0f, 16.0f),
+                        juce::Rectangle<float> (labelsOnLeft ? tx - 44.0f : tx, y - 8.0f, 44.0f, 16.0f),
                         labelsOnLeft ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
         }
     }
@@ -251,60 +254,48 @@ void DarkLimiterAudioProcessorEditor::drawGraph (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (0.06f));
         g.drawHorizontalLine ((int) yOf (v), gr.getX(), gr.getRight());
         g.setColour (grey);
-        g.drawText (juce::String ((int) v), juce::Rectangle<float> (d.getX() + 4.0f, yOf (v) - 7.0f, 26.0f, 14.0f),
+        g.drawText (juce::String ((int) v), juce::Rectangle<float> (d.getX() + 2.0f, yOf (v) - 7.0f, 32.0f, 14.0f),
                     juce::Justification::centredLeft, false);
     }
 
 
-    // historial del pico de salida: línea suave con degradado debajo; el tiempo corre de derecha a izquierda
-    auto smoothPath = [] (juce::Path& p, const std::vector<juce::Point<float>>& q, bool moveFirst)
+    // Tiempo real tipo Pro-L 2: cada registro = pico de ~5 ms. Entrada (con ganancia) en gris, salida en menta,
+    // y lo que se recorta por encima de 0 dBFS en rojo desde arriba. El tiempo corre de derecha a izquierda.
+    const int n = (int) recHist.size();
+    if (n > 2)
     {
-        if (q.empty()) return;
-        if (moveFirst) p.startNewSubPath (q[0]); else p.lineTo (q[0]);
-        for (size_t i = 1; i + 1 < q.size(); ++i)
+        const float stepX = gr.getWidth() / (float) (kHistLen - 1);
+        auto xAt = [&] (int i) { return gr.getRight() - (float) (n - 1 - i) * stepX; };
+
+        juce::Path inArea, outArea, outLine, clipArea;
+        inArea.startNewSubPath (xAt (0), gr.getBottom());
+        outArea.startNewSubPath (xAt (0), gr.getBottom());
+        clipArea.startNewSubPath (xAt (0), gr.getY());
+        for (int i = 0; i < n; ++i)
         {
-            const auto mid = (q[i] + q[i + 1]) * 0.5f;
-            p.quadraticTo (q[i], mid);
+            const auto& r = recHist[(size_t) i];
+            const float x = xAt (i);
+            inArea.lineTo (x, yOf (r.in));
+            const float yo = yOf (r.out);
+            outArea.lineTo (x, yo);
+            if (i == 0) outLine.startNewSubPath (x, yo); else outLine.lineTo (x, yo);
+            clipArea.lineTo (x, gr.getY() + juce::jlimit (0.0f, 12.0f, r.gr) / 12.0f * gr.getHeight() * 0.5f);
         }
-        p.lineTo (q.back());
-    };
+        inArea.lineTo (gr.getRight(), gr.getBottom());   inArea.closeSubPath();
+        outArea.lineTo (gr.getRight(), gr.getBottom());  outArea.closeSubPath();
+        clipArea.lineTo (gr.getRight(), gr.getY());      clipArea.closeSubPath();
 
-    const float stepX = gr.getWidth() / 299.0f;
-    if (pkHist.size() > 3)
-    {
-        std::vector<juce::Point<float>> q;
-        const int sz = (int) pkHist.size();
-        for (int i = 0; i < sz; i += 3)
-            q.push_back ({ gr.getRight() - (float) (sz - 1 - i) * stepX, yOf (pkHist[(size_t) i]) });
-        q.push_back ({ gr.getRight(), yOf (pkHist.back()) });
-
-        juce::Path ln, area;
-        smoothPath (ln, q, true);
-        area = ln;
-        area.lineTo (gr.getRight(), gr.getBottom());
-        area.lineTo (q.front().x, gr.getBottom());
-        area.closeSubPath();
-        g.setGradientFill (juce::ColourGradient (cyan.withAlpha (0.28f), 0.0f, gr.getY(), cyan.withAlpha (0.0f), 0.0f, gr.getBottom(), false));
-        g.fillPath (area);
+        g.saveState();
+        g.reduceClipRegion (gr.toNearestInt());
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.fillPath (inArea);
+        g.setGradientFill (juce::ColourGradient (cyan.withAlpha (0.55f), 0.0f, gr.getY(), cyan.withAlpha (0.10f), 0.0f, gr.getBottom(), false));
+        g.fillPath (outArea);
         g.setColour (cyan);
-        g.strokePath (ln, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-    if (grHist.size() > 3)
-    {
-        std::vector<juce::Point<float>> q;
-        const int sz = (int) grHist.size();
-        for (int i = 0; i < sz; i += 3)
-            q.push_back ({ gr.getRight() - (float) (sz - 1 - i) * stepX,
-                           gr.getY() + juce::jlimit (0.0f, 12.0f, grHist[(size_t) i]) / 12.0f * gr.getHeight() * 0.5f });
-        q.push_back ({ gr.getRight(), gr.getY() + juce::jlimit (0.0f, 12.0f, grHist.back()) / 12.0f * gr.getHeight() * 0.5f });
-
-        juce::Path p;
-        p.startNewSubPath (q.front().x, gr.getY());
-        smoothPath (p, q, false);
-        p.lineTo (gr.getRight(), gr.getY());
-        p.closeSubPath();
-        g.setColour (pink.withAlpha (0.45f));
-        g.fillPath (p);
+        g.strokePath (outLine, juce::PathStrokeType (1.0f));
+        g.setColour (pink.withAlpha (0.75f));
+        g.fillPath (clipArea);
+        g.restoreState();
     }
 
     // línea del techo
@@ -359,8 +350,8 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
 
     // versión (barra superior) + modo del clipper (centrado bajo los medidores; clic para cambiarlo)
     {
-        static const char* names[2] = { "1", "2" };
-        const int mode = juce::jlimit (0, 1, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
+        static const char* names[3] = { "1", "2", "3" };
+        const int mode = juce::jlimit (0, 2, juce::roundToInt (processor.apvts.getRawParameterValue ("mode")->load()));
         g.setFont (labelFont (12.0f).withExtraKerningFactor (0.08f));
         g.setColour (grey);
         g.drawText ("v2.0", (int) w - 24 - 120 - 100, 16, 100, 28, juce::Justification::centredRight, false);
@@ -369,7 +360,7 @@ void DarkLimiterAudioProcessorEditor::paint (juce::Graphics& g)
         g.setColour (grey);
         g.setFont (labelFont (10.0f).withExtraKerningFactor (0.3f));
         g.drawText ("MODO", mb.withHeight (14.0f), juce::Justification::centred, false);
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 3; ++i)
         {
             const auto pill = modeButton (i);
             const bool on = (mode == i);

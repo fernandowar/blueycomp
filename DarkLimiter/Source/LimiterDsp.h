@@ -783,6 +783,9 @@ public:
         updateControl();
     }
 
+    // Modo "limpio": sin tolerancias ni deriva analógica, L y R idénticos y simétricos (sin armónicos pares).
+    void setClean (bool shouldBeClean) { clean = shouldBeClean; }
+
     SoftClipper4x()
     {
         // sinc con corte en 1/4 de la frecuencia de muestreo sobremuestreada (= Nyquist original)
@@ -874,6 +877,11 @@ private:
     {
         // tolerancias fijas: L = nominal, R un poco distinta (rodilla algo más baja, techo -0.03 dB)
         static const float tolKnee[2] = { 1.00f, 0.92f }, tolCeil[2] = { 1.0f, 0.9965f };
+        if (clean)
+        {
+            for (int ch = 0; ch < 2; ++ch) { kneeP[ch] = kneeN[ch] = std::min (0.985f, kneeBase); ceilCh[ch] = 1.0f; }
+            return;
+        }
         for (int ch = 0; ch < 2; ++ch)
         {
             const float a = drift[ch][0].next(), b = drift[ch][1].next(), c = drift[ch][2].next();
@@ -886,6 +894,7 @@ private:
     }
 
     Drift drift[2][3];
+    bool clean = false;
     int ctrlPeriod = 32, ctrlCount = 0;
     float kneeBase = 0.8f, kneeP[2] = { 0.8f, 0.8f }, kneeN[2] = { 0.8f, 0.8f }, ceilCh[2] = { 1.0f, 1.0f };
     float dcK = 0.0f, dcState[2] = { 0.0f, 0.0f };

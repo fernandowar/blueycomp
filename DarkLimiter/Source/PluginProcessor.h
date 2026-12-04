@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include <atomic>
+#include <array>
 #include <vector>
 #include "LimiterDsp.h"
 
@@ -44,6 +45,11 @@ public:
     std::atomic<float> outputPeakDb { -100.0f };   // pico de salida (dBFS, máximo del bloque)
     std::atomic<float> lufsShortTerm { -100.0f };  // LUFS de corto plazo (3 s)
 
+    // Historial en tiempo real para el gráfico (como el Pro-L 2): un registro cada ~5 ms con los picos
+    // de entrada (ya con ganancia), de salida y lo que se recorta. Cola sin bloqueos audio -> GUI.
+    struct PeakRec { float in, out, gr; };
+    int readPeakRecords (PeakRec* dest, int maxCount);
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -52,6 +58,11 @@ private:
 
     limdsp::SoftClipper4x clipper;                         // sin parte dinámica: ganancia + clipper suave 4x
     float clipKnee = 0.7f;
+
+    juce::AbstractFifo peakFifo { 4096 };
+    std::array<PeakRec, 4096> peakStore {};
+    int recChunk = 240, recCount = 0;
+    float recIn = 0.0f, recOut = 0.0f;
 
     static constexpr int kChunk = 512;
     limdsp::LufsShortTerm lufs;

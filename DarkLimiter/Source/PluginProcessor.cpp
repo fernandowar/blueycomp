@@ -28,7 +28,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkLimiterAudioProcessor::c
 
     // Dureza del clipper: 1 Suave (rodilla amplia), 2 Medio, 3 Duro (casi recorte recto)
     layout.add (std::make_unique<juce::AudioParameterChoice> (
-        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "1", "2" }, 0));
+        juce::ParameterID { "mode", 1 }, "Modo", juce::StringArray { "1", "2", "3" }, 0));
 
     return layout;
 }
@@ -84,11 +84,24 @@ void DarkLimiterAudioProcessor::prepareToPlay (double sr, int)
 
 void DarkLimiterAudioProcessor::applyMode (int mode)
 {
-    mode = juce::jlimit (0, 1, mode);
+    mode = juce::jlimit (0, 2, mode);
     if (mode == appliedMode) return;
     appliedMode = mode;
-    // Solo cambia la rodilla del clipper (el clipper no toca nada por debajo de ella)
-    clipKnee = mode == 0 ? 0.70f : 0.92f;
+    // Solo cambia la rodilla del clipper (el clipper no toca nada por debajo de ella).
+    // Modos 1 y 2: con color analógico (tolerancias L/R). Modo 3: transparente, sin tolerancias ni asimetría.
+    clipKnee = mode == 0 ? 0.70f : (mode == 1 ? 0.92f : 0.90f);
+    clipper.setClean (mode == 2);
+}
+
+int DarkLimiterAudioProcessor::readPeakRecords (PeakRec* dest, int maxCount)
+{
+    const int n = juce::jmin (maxCount, peakFifo.getNumReady());
+    int s1, z1, s2, z2;
+    peakFifo.prepareToRead (n, s1, z1, s2, z2);
+    for (int i = 0; i < z1; ++i) dest[i] = peakStore[(size_t) (s1 + i)];
+    for (int i = 0; i < z2; ++i) dest[z1 + i] = peakStore[(size_t) (s2 + i)];
+    peakFifo.finishedRead (z1 + z2);
+    return n;
 }
 
 void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -151,6 +164,23 @@ void DarkLimiterAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
 
             maxPeak = juce::jmax (maxPeak, std::abs (outL), std::abs (outR));
             lufs.process (outL, outR);
+
+            // registro para el gráfico en tiempo real
+            recIn  = juce::jmax (recIn,  juce::jmax (std::abs (s[0]), std::abs (s[1])) * g);
+            recOut = juce::jmax (recOut, juce::jmax (std::abs (outL), std::abs (outR)));
+            if (++recCount >= recChunk)
+            {
+                if (peakFifo.getFreeSpace() > 0)
+                {
+                    int s1, z1, s2, z2;
+                    peakFifo.prepareToWrite (1, s1, z1, s2, z2);
+                    const float inDb  = juce::Decibels::gainToDecibels (recIn,  -90.0f);
+                    const float outDb = juce::Decibels::gainToDecibels (recOut, -90.0f);
+                    peakStore[(size_t) s1] = { inDb, outDb, juce::jmax (0.0f, inDb) };
+                    peakFifo.finishedWrite (1);
+                }
+                recCount = 0; recIn = recOut = 0.0f;
+            }
         }
     }
 
