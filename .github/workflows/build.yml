@@ -22,6 +22,8 @@ jobs:
           # - { os: macos-latest,   name: macOS,   project: DarkVCA,   product: "Dark VCA",   slug: dark-vca }
           - { os: macos-latest,   name: macOS,   project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
           - { os: windows-latest, name: Windows, project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
+          - { os: macos-latest,   name: macOS,   project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
+          - { os: windows-latest, name: Windows, project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
           # - { os: macos-latest,   name: macOS,   project: DarkLevel, product: "Dark Level", slug: dark-level }
           # - { os: macos-latest,   name: macOS,   project: Dark4K, product: "Dark 4K", slug: dark-4k }
           # - { os: macos-latest,   name: macOS,   project: DarkTransformer, product: "Dark Transformer", slug: dark-transformer }
