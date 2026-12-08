@@ -500,7 +500,8 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     for (int k = 0; k < 2; ++k) mainLvl[k] = mainHold[k] = monLvl[k] = monHold[k] = bbLvl[k] = -100.0f;
     buildTexture();
     setSize (kW, kH);
-    setScaleFactor (1.0f);
+    sizeIdx = juce::jlimit (0, 2, (int) processor.apvts.state.getProperty ("uiSize", 1));
+    applySize (sizeIdx);
     startTimerHz (30);
 }
 
@@ -508,6 +509,23 @@ BigSixAudioProcessorEditor::~BigSixAudioProcessorEditor()
 {
     for (auto& k : knobs) k->slider.setLookAndFeel (nullptr);
     for (auto& f : faders) f->slider.setLookAndFeel (nullptr);
+}
+
+namespace { juce::Rectangle<int> sizeBtn (int i) { return { kW - 262 + i * 42, 8, 38, 24 }; } }
+
+void BigSixAudioProcessorEditor::applySize (int idx)
+{
+    static const float sc[3] = { 0.5f, 0.7f, 1.0f };
+    sizeIdx = idx;
+    processor.apvts.state.setProperty ("uiSize", idx, nullptr);
+    setScaleFactor (sc[idx]);
+    repaint();
+}
+
+void BigSixAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < 3; ++i)
+        if (sizeBtn (i).contains (e.getPosition())) { applySize (i); return; }
 }
 
 void BigSixAudioProcessorEditor::buildTexture()
@@ -761,6 +779,17 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
 
     for (float y : { 14.0f, (float) kH - 14.0f }) { drawScrew (g, { 12.0f, y }); drawScrew (g, { (float) kW - 12.0f, y }); }
     drawTop (g);
+    {
+        static const char* lab[3] = { "S", "M", "L" };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto r = sizeBtn (i).toFloat();
+            g.setColour (i == sizeIdx ? juce::Colour (0xffd9dbe0) : juce::Colour (0xff15171b)); g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (juce::Colour (0xff4a4e57)); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+            g.setColour (i == sizeIdx ? juce::Colour (0xff15171b) : juce::Colour (0xffb9bbc0)); g.setFont (numberFont (15.0f));
+            g.drawText (lab[i], r, juce::Justification::centred, false);
+        }
+    }
 
     auto groove = [&] (float y, float x0, float x1)
     {

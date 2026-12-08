@@ -105,6 +105,9 @@ private:
     void drawLeds (juce::Graphics&, juce::Rectangle<float> r, int n, const float* thresholds, const juce::Colour* cols, float value);
     void drawFaderScale (juce::Graphics&, juce::Slider&);
     void drawTop (juce::Graphics&);
+    void mouseDown (const juce::MouseEvent&) override;
+    void applySize (int idx);
+    int sizeIdx = 1;
 
     BigSixAudioProcessor& processor;
     D4kLookAndFeel laf;

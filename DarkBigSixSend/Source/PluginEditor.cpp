@@ -81,7 +81,7 @@ void SendAudioProcessorEditor::step (int d)
 {
     const int n = SendAudioProcessor::targetNames().size();
     const int v = ((target + d) % n + n) % n;
-    targetAtt.setValueAsCompleteGesture ((float) v / (float) (n - 1));
+    targetAtt.setValueAsCompleteGesture ((float) v);
 }
 
 void SendAudioProcessorEditor::editName()
@@ -105,7 +105,7 @@ void SendAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
         for (int i = 0; i < SendAudioProcessor::targetNames().size(); ++i)
             m.addItem (i + 1, SendAudioProcessor::targetNames()[i], true, i == target);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (chanBar())),
-                         [this] (int r) { if (r > 0) targetAtt.setValueAsCompleteGesture ((float) (r - 1) / (float) (SendAudioProcessor::targetNames().size() - 1)); });
+                         [this] (int r) { if (r > 0) targetAtt.setValueAsCompleteGesture ((float) (r - 1)); });
     }
 }
 
