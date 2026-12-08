@@ -1,0 +1,81 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <atomic>
+#include <array>
+#include "ConsoleDsp.h"
+
+// Dark Big Six: consola completa estilo SSL Big Six (SuperAnalogue). 4 canales mic/linea (mono) + 4 canales estereo,
+// cada uno con EQ de 3 bandas (voicing Dark 4K), compresor Dark VCA (mic), 2 envios ST CUE, fader, mute, bus B y PFL.
+// Seccion master: compresor de bus tipo G, ST CUE 1/2, phones 1/2, entradas EXT, monitor (dim/cut/mono) y fader MAIN.
+// El audio se rutea dentro de la consola: cada entrada es un bus de entrada del plugin y las salidas son
+// Main, Bus B, Cue 1, Cue 2, Monitor, Phones 1 y Phones 2.
+class BigSixAudioProcessor : public juce::AudioProcessor
+{
+public:
+    static constexpr int kCh = bs::kCh, kMic = bs::kMic;
+    enum CP { cGain, cPhase, cHpf, cMono, cBal, cPan, cQ1On, cQ1Post, cQ1Pan, cQ1Lvl, cQ2On, cQ2Post, cQ2Pan, cQ2Lvl,
+              cEqIn, cHfG, cHfBell, cMfG, cLfG, cLfBell, cLf200, cCin, cThr, cFast, cLvl, cMute, cBB, cPfl, cCount };
+    enum MP { mThr, mAuto, mMake, mIn, mLvl, bbLvl, bbMute, ext1Lvl, ext2Lvl, ext1Main, ext2Main, cue1Main, cue2Main,
+              q1Master, q2Master, ph1C1, ph1C2, ph1Lvl, ph2C1, ph2C2, ph2Lvl, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, mCount };
+
+    BigSixAudioProcessor();
+    ~BigSixAudioProcessor() override = default;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "Dark Big Six"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState apvts;
+
+    static juce::String cid (int ch, const char* name) { return "c" + juce::String (ch + 1) + "_" + name; }
+    static bool isMic (int ch) { return ch < kMic; }
+    // nombres de las pistas que estan enviando audio a esta entrada (0..7 canales, 8/9 EXT)
+    juce::String senderNames (int target) const;
+
+    // medidores: pico lineal acumulado desde la ultima lectura de la interfaz
+    std::atomic<float> chPeak[kCh][2], mainPeak[2], monPeak[2], busBPeak[2];
+    std::atomic<float> chGr[kMic], gGr { 0.0f };
+    std::atomic<bool> pflActive { false };
+    std::atomic<float> chDyn[kCh][3];
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    float cv (int ch, CP p) const { auto* a = cprm[ch][p]; return a != nullptr ? a->load() : 0.0f; }
+    float mv (MP p) const { return mprm[p]->load(); }
+
+    double sampleRate = 48000.0;
+    int maxBlock = 512;
+    std::atomic<float>* cprm[kCh][cCount] {};
+    std::atomic<float>* mprm[mCount] {};
+
+    std::array<bs::Strip, kCh> strips;
+    bs::VcaComp gcomp;
+    // suavizados
+    bs::Smooth chGain[kCh], chFader[kCh], chPan[kCh], chQ1[kCh], chQ2[kCh], chBal[kCh];
+    bs::Smooth mMainLvl, mBBLvl, mExt1, mExt2, mQ1, mQ2, mPh1, mPh2, mMon, mMakeSm, mDim;
+    // copia privada de las entradas (las salidas del host se solapan con ellas)
+    std::array<juce::AudioBuffer<float>, 10> inCopy;
+    std::array<int, 10> inChans {};
+    int blockTick = 0;
+    int recvDelay = 1024;
+    std::array<bool, 32> primed {};
+    juce::AudioBuffer<float> outScratch;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BigSixAudioProcessor)
+};

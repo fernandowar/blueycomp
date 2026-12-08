@@ -1,0 +1,127 @@
+#pragma once
+
+#include "PluginProcessor.h"
+#include "BigSixDsp.h"
+#include <vector>
+
+//==============================================================================
+// Frontal estilo SSL Big Six (formato Dark 4K): EQ de 3 bandas a la izquierda, fader y medidores al centro,
+// compresor Dark VCA y envios ST CUE a la derecha. Perillas SSL con tapa de color; botones grises con LED.
+//==============================================================================
+namespace D4kColours
+{
+    static const juce::Colour dot    { 0xfff0f1f4 };
+    static const juce::Colour number { 0xffe4e6ec };
+    static const juce::Colour title  { 0xffffffff };
+    static const juce::Colour grey   { 0xff8d9098 };
+    static const juce::Colour amber  { 0xffffb347 };
+    static const juce::Colour red    { 0xffd8343f };
+    static const juce::Colour green  { 0xff2faa7c };
+    static const juce::Colour blue   { 0xff3f7fd0 };
+    static const juce::Colour brown  { 0xff1b1c20 };
+    static const juce::Colour white  { 0xffdcdde1 };
+    static const juce::Colour silver { 0xffb4b7be };
+}
+
+class D4kLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    static constexpr float startAngle = juce::MathConstants<float>::pi * 1.25f;
+    static constexpr float endAngle   = juce::MathConstants<float>::pi * 2.75f;
+    static constexpr int faderThumbHalf = 36;
+
+    static void paintKnob (juce::Graphics& g, juce::Point<float> centre, float radius, float proportion, juce::Colour cap);
+
+    void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
+                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
+                           juce::Slider&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int width, int height,
+                           float sliderPos, float minSliderPos, float maxSliderPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+    int getSliderThumbRadius (juce::Slider& s) override { return s.isHorizontal() ? 6 : faderThumbHalf; }
+};
+
+class D4kButton : public juce::ToggleButton
+{
+public:
+    D4kButton (const juce::String& text, juce::Colour led, bool glowWhenOn = false)
+        : ledColour (led), glow (glowWhenOn)
+    {
+        setButtonText (text);
+        setClickingTogglesState (true);
+    }
+    void paintButton (juce::Graphics&, bool isMouseOver, bool isButtonDown) override;
+
+private:
+    juce::Colour ledColour;
+    bool glow;
+};
+
+//==============================================================================
+class BigSixAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                   private juce::Timer
+{
+public:
+    explicit BigSixAudioProcessorEditor (BigSixAudioProcessor&);
+    ~BigSixAudioProcessorEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override {}
+    // La interfaz se dibuja al 80 %: la escala del host se multiplica por este factor
+    void setScaleFactor (float s) override { juce::AudioProcessorEditor::setScaleFactor (s * 0.80f); }
+
+private:
+    struct Knob
+    {
+        juce::Slider slider;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
+        juce::String title, unit;
+        std::vector<std::pair<double, juce::String>> marks;
+        float scaleR = 0, labelR = 0, fontSize = 9.0f;
+    };
+    struct Toggle
+    {
+        std::unique_ptr<D4kButton> button;
+        std::unique_ptr<juce::ParameterAttachment> att;
+    };
+    struct FaderCtl
+    {
+        juce::Slider slider;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
+    };
+
+    void addKnob (const juce::String& id, const juce::String& title, const juce::String& unit, juce::Colour cap, double reset,
+                  std::vector<std::pair<double, juce::String>> marks, float cx, float cy, float R);
+    D4kButton& addToggle (const juce::String& id, const juce::String& text, int x, int y, int w, int h, float fontSize = 0.0f);
+    void addRadio (int value, const juce::String& text, int x, int y, int w, int h);
+    void addFader (const juce::String& id, int x, int y, int w, int h);
+    void layoutStrip (int c, int x, int w);
+
+    void timerCallback() override;
+    void buildTexture();
+    void drawScrew (juce::Graphics&, juce::Point<float> c);
+    void drawKnobScale (juce::Graphics&, Knob&);
+    void drawBars (juce::Graphics&, juce::Rectangle<float> r, int nBars, const float* levels, const float* holds);
+    void drawLeds (juce::Graphics&, juce::Rectangle<float> r, int n, const float* thresholds, const juce::Colour* cols, float value);
+    void drawFaderScale (juce::Graphics&, juce::Slider&);
+    void drawTop (juce::Graphics&);
+
+    BigSixAudioProcessor& processor;
+    D4kLookAndFeel laf;
+
+    std::vector<std::unique_ptr<Knob>> knobs;
+    std::vector<std::unique_ptr<Toggle>> toggles;
+    std::vector<std::unique_ptr<FaderCtl>> faders;
+    std::vector<std::pair<juce::String, int>> radios;        // boton -> valor de mon_src
+    std::unique_ptr<juce::ParameterAttachment> monAtt;
+    std::vector<D4kButton*> radioButtons;
+
+    juce::Image texture;
+    float lvl[BigSixAudioProcessor::kCh][2], hold[BigSixAudioProcessor::kCh][2], mainLvl[2], mainHold[2], monLvl[2], monHold[2], bbLvl[2];
+    int holdAge[BigSixAudioProcessor::kCh + 3][2] {};
+    float grS[BigSixAudioProcessor::kMic] {}, gGrS = 0.0f;
+    std::vector<juce::Rectangle<int>> meterRects;
+    juce::String senderNames[BigSixAudioProcessor::kCh];
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BigSixAudioProcessorEditor)
+};

@@ -1,0 +1,433 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "SharedBus.h"
+
+namespace
+{
+    using F = juce::AudioParameterFloat;
+    using B = juce::AudioParameterBool;
+    using Attr = juce::AudioParameterFloatAttributes;
+
+    juce::NormalisableRange<float> faderRange()
+    {
+        static const float kStops[10] = { -80.0f, -50.0f, -40.0f, -30.0f, -20.0f, -10.0f, -5.0f, 0.0f, 6.0f, 12.0f };
+        auto from01 = [] (float, float, float p)
+        {
+            p = juce::jlimit (0.0f, 1.0f, p) * 9.0f;
+            const int i = juce::jmin (8, (int) p);
+            return kStops[i] + (p - (float) i) * (kStops[i + 1] - kStops[i]);
+        };
+        auto to01 = [] (float, float, float v)
+        {
+            v = juce::jlimit (-80.0f, 12.0f, v);
+            int i = 0;
+            while (i < 8 && v > kStops[i + 1]) ++i;
+            return ((float) i + (v - kStops[i]) / (kStops[i + 1] - kStops[i])) / 9.0f;
+        };
+        auto snap = [] (float, float, float v) { return std::round (v * 10.0f) / 10.0f; };
+        return juce::NormalisableRange<float> (-80.0f, 12.0f, from01, to01, snap);
+    }
+    juce::String infText (float x, int dec = 0)
+    {
+        return x <= -79.5f ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (x, dec);
+    }
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout BigSixAudioProcessor::createLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout l;
+    auto flt = [&] (const juce::String& id, const juce::String& name, juce::NormalisableRange<float> r, float def, const char* unit = "dB")
+    { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, r, def, Attr().withLabel (unit))); };
+    auto sw = [&] (const juce::String& id, const juce::String& name, bool def)
+    { l.add (std::make_unique<B> (juce::ParameterID { id, 1 }, name, def)); };
+    auto lvlKnob = [&] (const juce::String& id, const juce::String& name, float hi, float def)
+    { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (-80.0f, hi, 0.1f, 2.5f), def,
+                                  Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return infText (x, 1); }))); };
+    auto panKnob = [&] (const juce::String& id, const juce::String& name)
+    { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
+                                  Attr().withStringFromValueFunction ([] (float x, int) { return std::abs (x) < 0.01f ? juce::String ("C") : (x < 0 ? "L" : "R") + juce::String ((int) std::lround (std::abs (x) * 100.0f)); }))); };
+    juce::NormalisableRange<float> thr (-20.0f, 20.0f,
+        [] (float s, float e, float pr) { return e - pr * (e - s); },
+        [] (float s, float e, float v) { return (e - v) / (e - s); },
+        [] (float s, float e, float v) { return juce::jlimit (s, e, std::round (v)); });
+
+    for (int c = 0; c < kCh; ++c)
+    {
+        const juce::String n = "Ch " + juce::String (c + 1) + " ";
+        const bool mic = isMic (c);
+        if (mic) { flt (cid (c, "gain"), n + "Gain", { -20.0f, 20.0f, 0.1f }, 0.0f); sw (cid (c, "phase"), n + "Phase", false); sw (cid (c, "hpf"), n + "HPF", false); }
+        else     { flt (cid (c, "gain"), n + "Trim", { -10.0f, 20.0f, 0.1f }, 0.0f); sw (cid (c, "mono"), n + "Mono", false); panKnob (cid (c, "bal"), n + "Balance"); }
+        for (int q = 1; q <= 2; ++q)
+        {
+            const juce::String k = "q" + juce::String (q);
+            sw (cid (c, (k + "on").toRawUTF8()), n + "Cue " + juce::String (q) + " On", true);
+            sw (cid (c, (k + "post").toRawUTF8()), n + "Cue " + juce::String (q) + " Post", false);
+            if (mic) panKnob (cid (c, (k + "pan").toRawUTF8()), n + "Cue " + juce::String (q) + " Pan");
+            lvlKnob (cid (c, (k + "lvl").toRawUTF8()), n + "Cue " + juce::String (q) + " Level", 0.0f, -80.0f);
+        }
+        sw (cid (c, "eqin"), n + "EQ In", true);
+        flt (cid (c, "hfg"), n + "HF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
+        flt (cid (c, "mfg"), n + "MF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
+        flt (cid (c, "lfg"), n + "LF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
+        if (mic) { sw (cid (c, "hfbell"), n + "HF Bell", false); sw (cid (c, "lfbell"), n + "LF Bell", false); sw (cid (c, "lf200"), n + "LF 200 Hz", false);
+                   sw (cid (c, "cin"), n + "Comp In", true);
+                   l.add (std::make_unique<F> (juce::ParameterID { cid (c, "thr"), 1 }, n + "Threshold", thr, 20.0f,
+                                               Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
+                   sw (cid (c, "fast"), n + "Fast", false); }
+        l.add (std::make_unique<F> (juce::ParameterID { cid (c, "lvl"), 1 }, n + "Fader", faderRange(), 0.0f,
+                                    Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return infText (x, 0); })));
+        sw (cid (c, "mute"), n + "Mute", false);
+        sw (cid (c, "bb"), n + "Bus B", false);
+        sw (cid (c, "pfl"), n + "PFL", false);
+        if (mic) panKnob (cid (c, "pan"), n + "Pan");
+    }
+
+    // ---- master ----
+    l.add (std::make_unique<F> (juce::ParameterID { "g_thr", 1 }, "G Comp Threshold", thr, 20.0f,
+                                Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
+    sw ("g_auto", "G Comp Auto Release", false);
+    flt ("g_make", "G Comp Make Up", { 0.0f, 20.0f, 0.1f }, 0.0f);
+    sw ("g_in", "G Comp In", false);
+    l.add (std::make_unique<F> (juce::ParameterID { "m_lvl", 1 }, "Main Fader", faderRange(), 0.0f, Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return infText (x, 0); })));
+    lvlKnob ("bb_lvl", "Bus B Level", 10.0f, 0.0f);
+    sw ("bb_mute", "Bus B Mute", false);
+    lvlKnob ("ext1_lvl", "Ext 1 Level", 20.0f, 0.0f); lvlKnob ("ext2_lvl", "Ext 2 Level", 20.0f, 0.0f);
+    sw ("ext1_main", "Ext 1 To Main", false); sw ("ext2_main", "Ext 2 To Main", false);
+    sw ("cue1_main", "Cue 1 To Main (G Comp)", false); sw ("cue2_main", "Cue 2 To Main", false);
+    lvlKnob ("q1_master", "ST Cue 1 Master", 10.0f, 0.0f); lvlKnob ("q2_master", "ST Cue 2 Master", 10.0f, 0.0f);
+    sw ("ph1_c1", "Phones 1 Cue 1", true); sw ("ph1_c2", "Phones 1 Cue 2", false); lvlKnob ("ph1_lvl", "Phones 1 Level", 10.0f, -80.0f);
+    sw ("ph2_c1", "Phones 2 Cue 1", false); sw ("ph2_c2", "Phones 2 Cue 2", true); lvlKnob ("ph2_lvl", "Phones 2 Level", 10.0f, -80.0f);
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "mon_src", 1 }, "Monitor Source", juce::StringArray { "Main", "Bus B", "Ext 1", "Ext 2" }, 0));
+    lvlKnob ("mon_lvl", "Monitor Level", 10.0f, 0.0f);
+    sw ("mon_dim", "Dim", false);
+    flt ("mon_dimlvl", "Dim Level", { -30.0f, -3.0f, 0.1f }, -20.0f);
+    sw ("mon_cut", "Cut", false); sw ("mon_mono", "Mono", false);
+    return l;
+}
+
+BigSixAudioProcessor::BigSixAudioProcessor()
+    : AudioProcessor ([]
+      {
+          BusesProperties p;
+          p = p.withInput ("Ch 1", juce::AudioChannelSet::stereo(), true);
+          const char* in[] = { "Ch 2", "Ch 3", "Ch 4", "St 5/6", "St 7/8", "St 9/10", "St 11/12", "Ext 1", "Ext 2" };
+          for (auto* n : in) p = p.withInput (n, juce::AudioChannelSet::stereo(), false);
+          p = p.withOutput ("Main", juce::AudioChannelSet::stereo(), true);
+          const char* out[] = { "Bus B", "Cue 1", "Cue 2", "Monitor", "Phones 1", "Phones 2" };
+          for (auto* n : out) p = p.withOutput (n, juce::AudioChannelSet::stereo(), false);
+          return p;
+      }()),
+      apvts (*this, nullptr, "PARAMS", createLayout())
+{
+    static const char* cn[cCount] = { "gain", "phase", "hpf", "mono", "bal", "pan", "q1on", "q1post", "q1pan", "q1lvl", "q2on", "q2post", "q2pan", "q2lvl",
+                                      "eqin", "hfg", "hfbell", "mfg", "lfg", "lfbell", "lf200", "cin", "thr", "fast", "lvl", "mute", "bb", "pfl" };
+    for (int c = 0; c < kCh; ++c)
+        for (int p = 0; p < cCount; ++p)
+            cprm[c][p] = apvts.getRawParameterValue (cid (c, cn[p]));   // nullptr si ese canal no tiene el parametro
+    static const char* mn[mCount] = { "g_thr", "g_auto", "g_make", "g_in", "m_lvl", "bb_lvl", "bb_mute", "ext1_lvl", "ext2_lvl", "ext1_main", "ext2_main", "cue1_main", "cue2_main",
+                                      "q1_master", "q2_master", "ph1_c1", "ph1_c2", "ph1_lvl", "ph2_c1", "ph2_c2", "ph2_lvl", "mon_src", "mon_lvl", "mon_dim", "mon_dimlvl", "mon_cut", "mon_mono" };
+    for (int p = 0; p < mCount; ++p) mprm[p] = apvts.getRawParameterValue (mn[p]);
+    for (auto& a : chPeak) { a[0] = 0.0f; a[1] = 0.0f; }
+    for (auto& a : chDyn) { a[0] = a[1] = a[2] = 1.0f; }
+    for (auto& a : chGr) a = 0.0f;
+    for (int i = 0; i < 2; ++i) { mainPeak[i] = 0.0f; monPeak[i] = 0.0f; busBPeak[i] = 0.0f; }
+}
+
+bool BigSixAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    auto okSet = [] (const juce::AudioChannelSet& s, bool allowMono)
+    { return s.isDisabled() || s == juce::AudioChannelSet::stereo() || (allowMono && s == juce::AudioChannelSet::mono()); };
+    const int nIn = layouts.inputBuses.size(), nOut = layouts.outputBuses.size();
+    for (int i = 0; i < nIn; ++i) if (! okSet (layouts.getChannelSet (true, i), i == 0 || (i < kMic) || i >= 8)) return false;
+    for (int i = 1; i < nOut; ++i) if (! okSet (layouts.getChannelSet (false, i), false)) return false;
+    return layouts.getChannelSet (false, 0) == juce::AudioChannelSet::stereo() || layouts.getChannelSet (false, 0) == juce::AudioChannelSet::mono();
+}
+
+void BigSixAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
+{
+    sampleRate = sr;
+    maxBlock = juce::jmax (1, samplesPerBlock);
+    for (int c = 0; c < kCh; ++c)
+    {
+        const int seed = 1 + c * 7;   // tolerancia fija por canal
+        strips[(size_t) c].prepare (sr, seed, isMic (c) ? 1 : 2);
+        chGain[c] = {}; chFader[c] = {}; chPan[c] = {}; chQ1[c] = {}; chQ2[c] = {}; chBal[c] = {};
+    }
+    gcomp.prepare (sr);
+    mMainLvl = {}; mBBLvl = {}; mExt1 = {}; mExt2 = {}; mQ1 = {}; mQ2 = {}; mPh1 = {}; mPh2 = {}; mMon = {}; mMakeSm = {}; mDim = {};
+    for (auto& b : inCopy) b.setSize (2, maxBlock, false, true, false);
+    outScratch.setSize (2, maxBlock, false, true, false);
+    recvDelay = juce::jmax (512, 2 * maxBlock);
+    setLatencySamples (recvDelay);   // los envios llegan con este retraso fijo (el DAW lo compensa)
+    for (auto& pr : primed) pr = false;
+}
+
+namespace
+{
+    inline void panGains (float pan, float& l, float& r)
+    {
+        const float a = (juce::jlimit (-1.0f, 1.0f, pan) + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
+        l = std::cos (a); r = std::sin (a);   // ley de potencia constante: centro = -3 dB por lado
+    }
+    inline float dbOrOff (float db) { return db <= -79.5f ? 0.0f : bs::dbToGain (db); }
+}
+
+void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int N = buffer.getNumSamples();
+    if (N == 0) return;
+    if (N > inCopy[0].getNumSamples())
+    {
+        for (auto& b : inCopy) b.setSize (2, N, false, false, true);
+        outScratch.setSize (2, N, false, false, true);
+    }
+
+    // 1) copiar las entradas: las salidas del host comparten los mismos canales
+    const int nIn = juce::jmin (getBusCount (true), 10);
+    for (int b = 0; b < 10; ++b)
+    {
+        inChans[(size_t) b] = 0;
+        if (b >= nIn || ! getBus (true, b)->isEnabled()) continue;
+        auto bb = getBusBuffer (buffer, true, b);
+        const int nc = juce::jmin (2, bb.getNumChannels());
+        inChans[(size_t) b] = nc;
+        for (int c = 0; c < 2; ++c) inCopy[(size_t) b].copyFrom (c, 0, bb, juce::jmin (c, nc - 1), 0, N);
+    }
+
+    // 1b) audio que llega de los plugins "Dark Big Six Send" (se suma a la entrada del canal destino)
+    {
+        auto& bus = dbs::Bus::get();
+        if (bus.ok())
+        {
+            const int64_t now = juce::Time::currentTimeMillis();
+            for (int si = 0; si < dbs::kSlots; ++si)
+            {
+                auto* sl = bus.slot (si);
+                const int t = sl->target.load() - 1;
+                if (sl->owner.load() == 0 || t < 0 || t >= 10 || now - sl->beatMs.load() > 60000) { primed[(size_t) si] = false; continue; }
+                const uint64_t wr = sl->wr.load (std::memory_order_acquire);
+                uint64_t rd = sl->rd.load();
+                const uint64_t avail = wr - rd;
+                const uint64_t D = (uint64_t) recvDelay, n = (uint64_t) N;
+                if (! primed[(size_t) si])
+                {
+                    if (avail < D + n) continue;
+                    rd = wr - (D + n); primed[(size_t) si] = true;
+                }
+                else if (avail < n) { primed[(size_t) si] = false; continue; }
+                else if (avail > D + 4 * n + 64) rd = wr - (D + n);
+                if (inChans[(size_t) t] == 0) { inCopy[(size_t) t].clear(); inChans[(size_t) t] = 2; }
+                for (int c = 0; c < 2; ++c)
+                {
+                    float* dst = inCopy[(size_t) t].getWritePointer (c);
+                    const float* src = sl->data[c];
+                    for (int i = 0; i < N; ++i) dst[i] += src[(rd + (uint64_t) i) & (dbs::kRing - 1)];
+                }
+                sl->rd.store (rd + n, std::memory_order_release);
+            }
+        }
+    }
+    buffer.clear();
+    float* o[7][2] {};   // main, busB, cue1, cue2, monitor, ph1, ph2
+    bool oOn[7] {};
+    for (int b = 0; b < 7 && b < getBusCount (false); ++b)
+        if (getBus (false, b)->isEnabled())
+        {
+            auto ob = getBusBuffer (buffer, false, b);
+            oOn[b] = ob.getNumChannels() >= 1;
+            o[b][0] = ob.getWritePointer (0);
+            o[b][1] = ob.getNumChannels() > 1 ? ob.getWritePointer (1) : nullptr;
+        }
+
+    const float srf = (float) sampleRate;
+    const auto coef = [srf] (float sec) { return 1.0f - std::exp (-1.0f / (sec * srf)); };
+    const float slopeCh = 1.0f - 1.0f / 3.0f;
+    const float slopeG = 1.0f - 1.0f / 2.0f;
+    float atkC[kCh], relC[kCh];
+    bs::EqParams eqp[kCh];
+    for (int c = 0; c < kCh; ++c)
+    {
+        const bool fast = cv (c, cFast) > 0.5f;
+        atkC[c] = coef (0.001f * (fast ? 1.0f : 30.0f) * strips[(size_t) c].atkTol);
+        relC[c] = coef (fast ? 0.10f : 0.40f);
+        eqp[c] = { cv (c, cHfG), cv (c, cMfG), cv (c, cLfG), cv (c, cHfBell) > 0.5f, cv (c, cLfBell) > 0.5f, cv (c, cLf200) > 0.5f };
+        strips[(size_t) c].updateEq (sampleRate, eqp[c]);
+    }
+    const float gAtk = coef (0.010f), gRel = coef (0.30f), gRelSlow = coef (1.2f);
+    const bool gIn = mv (mIn) > 0.5f, gAuto = mv (mAuto) > 0.5f;
+    bool pfl[kCh];
+    for (int k = 0; k < kCh; ++k) pfl[k] = cv (k, cPfl) > 0.5f;
+    bool pflAny = false; for (bool p : pfl) pflAny = pflAny || p;
+    pflActive.store (pflAny);
+    const int monSel = juce::jlimit (0, 3, (int) std::lround (mv (monSrc)));
+    const bool cue1ToMain = mv (cue1Main) > 0.5f, cue2ToMain = mv (cue2Main) > 0.5f;
+    const bool ext1ToMain = mv (ext1Main) > 0.5f, ext2ToMain = mv (ext2Main) > 0.5f;
+    const bool ph1a = mv (ph1C1) > 0.5f, ph1b = mv (ph1C2) > 0.5f, ph2a = mv (ph2C1) > 0.5f, ph2b = mv (ph2C2) > 0.5f;
+    const bool bbMuted = mv (bbMute) > 0.5f, dimOn = mv (monDim) > 0.5f, cutOn = mv (monCut) > 0.5f, monoOn = mv (monMono) > 0.5f;
+
+    float chPk[kCh][2] {}, mainPk[2] {}, monPk[2] {}, bbPk[2] {}, grPk[kMic] {}, gGrPk = 0.0f;
+
+    for (int i = 0; i < N; ++i)
+    {
+        float mainL = 0, mainR = 0, bbL = 0, bbR = 0, c1L = 0, c1R = 0, c2L = 0, c2R = 0, pflL = 0, pflR = 0;
+
+        for (int c = 0; c < kCh; ++c)
+        {
+            const int bus = c;
+            const int nc = inChans[(size_t) bus];
+            auto& st = strips[(size_t) c];
+            const bool mic = isMic (c);
+            // los medidores siguen aunque no haya entrada
+            float x[2] { 0, 0 };
+            if (nc > 0)
+            {
+                const float a = inCopy[(size_t) bus].getReadPointer (0)[i], b = inCopy[(size_t) bus].getReadPointer (1)[i];
+                if (mic) x[0] = nc > 1 ? 0.5f * (a + b) : a; else { x[0] = a; x[1] = b; }
+            }
+            else if (chFader[c].cur < 1.0e-5f && ! pfl[c]) { /* sin entrada ni cola: saltar */ }
+
+            const float g = chGain[c].step (bs::dbToGain (cv (c, cGain) + st.trimTol));
+            if (mic) { x[0] *= g * (cv (c, cPhase) > 0.5f ? -1.0f : 1.0f); }
+            else     { x[0] *= g; x[1] *= g; if (cv (c, cMono) > 0.5f) { const float m = 0.5f * (x[0] + x[1]); x[0] = x[1] = m; } }
+
+            const float gr = st.process (x, mic && cv (c, cHpf) > 0.5f, cv (c, cEqIn) > 0.5f, cv (c, cCin) > 0.5f, mic,
+                                         cv (c, cThr), slopeCh, atkC[c], relC[c]);
+            if (mic) grPk[c] = juce::jmax (grPk[c], gr);
+
+            // estereo-izar la senal pre-fader (pre = despues de EQ y compresor)
+            float pl, pr;
+            if (mic) { float pL, pR; panGains (chPan[c].step (cv (c, cPan)), pL, pR); pl = x[0] * pL; pr = x[0] * pR; }
+            else
+            {
+                const float bal = chBal[c].step (cv (c, cBal));
+                pl = x[0] * (bal > 0.0f ? 1.0f - bal : 1.0f); pr = x[1] * (bal < 0.0f ? 1.0f + bal : 1.0f);
+            }
+            const bool muted = cv (c, cMute) > 0.5f;
+            const float fad = chFader[c].step ((muted || cv (c, cLvl) <= -79.5f) ? 0.0f : bs::dbToGain (cv (c, cLvl) + st.outTol));
+            const float ql = pl * fad, qr = pr * fad;   // post-fader
+
+            if (pfl[c]) { pflL += pl; pflR += pr; }
+            // envios ST CUE
+            for (int q = 0; q < 2; ++q)
+            {
+                const CP on = q == 0 ? cQ1On : cQ2On, post = q == 0 ? cQ1Post : cQ2Post, pn = q == 0 ? cQ1Pan : cQ2Pan, lv = q == 0 ? cQ1Lvl : cQ2Lvl;
+                const float lvl = (q == 0 ? chQ1[c] : chQ2[c]).step (cv (c, on) > 0.5f ? dbOrOff (cv (c, lv)) : 0.0f);
+                if (lvl < 1.0e-6f) continue;
+                const bool po = cv (c, post) > 0.5f;
+                float sl = po ? ql : pl, sr = po ? qr : pr;
+                if (mic)
+                {
+                    // en canales mic cada envio tiene su propio PAN (sobre la senal mono)
+                    float cl, cr; panGains (cv (c, pn), cl, cr);
+                    const float m = x[0] * (po ? fad : 1.0f);
+                    sl = m * cl; sr = m * cr;
+                }
+                if (q == 0) { c1L += sl * lvl; c1R += sr * lvl; } else { c2L += sl * lvl; c2R += sr * lvl; }
+            }
+            mainL += ql; mainR += qr;
+            if (cv (c, cBB) > 0.5f) { bbL += ql; bbR += qr; }
+            chPk[c][0] = juce::jmax (chPk[c][0], std::abs (ql));
+            chPk[c][1] = juce::jmax (chPk[c][1], std::abs (qr));
+        }
+
+        // ---- master ----
+        const float e1 = mExt1.step (dbOrOff (mv (ext1Lvl))), e2 = mExt2.step (dbOrOff (mv (ext2Lvl)));
+        float x1L = 0, x1R = 0, x2L = 0, x2R = 0;
+        if (inChans[8] > 0) { x1L = inCopy[8].getReadPointer (0)[i] * e1; x1R = inCopy[8].getReadPointer (1)[i] * e1; }
+        if (inChans[9] > 0) { x2L = inCopy[9].getReadPointer (0)[i] * e2; x2R = inCopy[9].getReadPointer (1)[i] * e2; }
+        const float q1m = mQ1.step (dbOrOff (mv (q1Master))), q2m = mQ2.step (dbOrOff (mv (q2Master)));
+        const float cue1L = c1L * q1m, cue1R = c1R * q1m, cue2L = c2L * q2m, cue2R = c2R * q2m;
+        if (ext1ToMain) { mainL += x1L; mainR += x1R; }
+        if (ext2ToMain) { mainL += x2L; mainR += x2R; }
+        if (cue1ToMain) { mainL += cue1L; mainR += cue1R; }
+        if (cue2ToMain) { mainL += cue2L; mainR += cue2R; }
+
+        float m2[2] { mainL, mainR };
+        if (gIn)
+        {
+            const float mk = mMakeSm.step (bs::dbToGain (mv (mMake)));
+            const float gr = gcomp.process (m2, 2, mv (mThr), slopeG, gAtk, gAuto ? coef (0.12f) : gRel, gAuto ? gRelSlow : -1.0f, mk, 1.0f);
+            gGrPk = juce::jmax (gGrPk, gr);
+        }
+        const float ml = mMainLvl.step (dbOrOff (mv (mLvl)));
+        m2[0] *= ml; m2[1] *= ml;
+        mainPk[0] = juce::jmax (mainPk[0], std::abs (m2[0])); mainPk[1] = juce::jmax (mainPk[1], std::abs (m2[1]));
+
+        const float bbl = (bbMuted ? 0.0f : mBBLvl.step (dbOrOff (mv (bbLvl)))) ;
+        const float busBL = bbL * bbl, busBR = bbR * bbl;
+        bbPk[0] = juce::jmax (bbPk[0], std::abs (busBL)); bbPk[1] = juce::jmax (bbPk[1], std::abs (busBR));
+
+        // monitor
+        float mL, mR;
+        if (pflAny) { mL = pflL; mR = pflR; }
+        else switch (monSel)
+        {
+            case 0:  mL = m2[0]; mR = m2[1]; break;
+            case 1:  mL = busBL; mR = busBR; break;
+            case 2:  mL = x1L; mR = x1R; break;
+            default: mL = x2L; mR = x2R; break;
+        }
+        if (monoOn) mL = mR = 0.5f * (mL + mR);
+        const float mg = mMon.step (cutOn ? 0.0f : dbOrOff (mv (monLvl))) * mDim.step (dimOn ? bs::dbToGain (mv (monDimLvl)) : 1.0f);
+        mL *= mg; mR *= mg;
+        monPk[0] = juce::jmax (monPk[0], std::abs (mL)); monPk[1] = juce::jmax (monPk[1], std::abs (mR));
+
+        const float p1 = mPh1.step (dbOrOff (mv (ph1Lvl))), p2 = mPh2.step (dbOrOff (mv (ph2Lvl)));
+        const float ph1L = ((ph1a ? cue1L : 0.0f) + (ph1b ? cue2L : 0.0f)) * p1, ph1R = ((ph1a ? cue1R : 0.0f) + (ph1b ? cue2R : 0.0f)) * p1;
+        const float ph2L = ((ph2a ? cue1L : 0.0f) + (ph2b ? cue2L : 0.0f)) * p2, ph2R = ((ph2a ? cue1R : 0.0f) + (ph2b ? cue2R : 0.0f)) * p2;
+
+        auto put = [&] (int b, float l, float r)
+        {
+            if (! oOn[b]) return;
+            o[b][0][i] = l;
+            if (o[b][1] != nullptr) o[b][1][i] = r; else o[b][0][i] = 0.5f * (l + r);
+        };
+        put (0, m2[0], m2[1]); put (1, busBL, busBR); put (2, cue1L, cue1R); put (3, cue2L, cue2R);
+        put (4, mL, mR); put (5, ph1L, ph1R); put (6, ph2L, ph2R);
+    }
+
+    auto bump = [] (std::atomic<float>& a, float val) { float c = a.load(); while (val > c && ! a.compare_exchange_weak (c, val)) {} };
+    for (int c = 0; c < kCh; ++c)
+    {
+        bump (chPeak[c][0], chPk[c][0]); bump (chPeak[c][1], chPk[c][1]);
+        for (int b = 0; b < 3; ++b) chDyn[c][b].store (strips[(size_t) c].dynScale[b]);
+    }
+    for (int k = 0; k < 2; ++k) { bump (mainPeak[k], mainPk[k]); bump (monPeak[k], monPk[k]); bump (busBPeak[k], bbPk[k]); }
+    for (int c = 0; c < kMic; ++c) chGr[c].store (grPk[c]);
+    gGr.store (gGrPk);
+}
+
+juce::String BigSixAudioProcessor::senderNames (int target) const
+{
+    juce::StringArray names;
+    auto& bus = dbs::Bus::get();
+    if (! bus.ok()) return {};
+    const int64_t now = juce::Time::currentTimeMillis();
+    for (int si = 0; si < dbs::kSlots; ++si)
+    {
+        auto* sl = bus.slot (si);
+        if (sl->owner.load() != 0 && sl->target.load() == target + 1 && now - sl->beatMs.load() < 60000)
+        {
+            char buf[32]; std::memcpy (buf, sl->name, 31); buf[31] = 0;
+            const juce::String n = juce::String::fromUTF8 (buf).trim();
+            names.add (n.isEmpty() ? juce::String ("SEND") : n);
+        }
+    }
+    return names.joinIntoString (" + ");
+}
+
+juce::AudioProcessorEditor* BigSixAudioProcessor::createEditor() { return new BigSixAudioProcessorEditor (*this); }
+
+void BigSixAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, destData);
+}
+
+void BigSixAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new BigSixAudioProcessor(); }
