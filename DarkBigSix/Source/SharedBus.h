@@ -1,6 +1,6 @@
 #pragma once
 // Bus compartido entre "Dark Big Six Send" (envio, una instancia por pista) y "Dark Big Six" (la consola).
-// Vive en un archivo mapeado en memoria (carpeta temporal): asi funciona entre plugins distintos del mismo proceso
+// Vive en un archivo mapeado en memoria (/tmp, o la carpeta temporal en Windows): asi funciona entre plugins distintos del mismo proceso
 // (y tambien entre procesos). Cada envio usa un "slot" con un buffer circular estereo (un escritor, un lector).
 #include <juce_core/juce_core.h>
 #include <atomic>
@@ -59,7 +59,13 @@ private:
     Bus()
     {
         const size_t total = sizeof (Header) + sizeof (Slot) * (size_t) kSlots;
-        const juce::File f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DarkShape_BigSix_Bus_v1.bin");
+        // carpeta FIJA y comun a ambos plugins (en macOS tempDirectory depende del nombre de cada plugin y no coincidiria)
+       #if JUCE_WINDOWS
+        const juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+       #else
+        const juce::File dir ("/tmp");
+       #endif
+        const juce::File f = dir.getChildFile ("DarkShape_BigSix_Bus_v1.bin");
         juce::InterProcessLock lock ("DarkShapeBigSixBus");
         if (lock.enter (2000))
         {
