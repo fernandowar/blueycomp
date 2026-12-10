@@ -160,8 +160,8 @@ jobs:
 
   release:
     name: Publicar Release con los instaladores
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [build, combined-mac]
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/') && needs.build.result != 'cancelled' }}
+    needs: [build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
