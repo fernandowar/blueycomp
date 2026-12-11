@@ -5,7 +5,7 @@ using namespace D4kColours;
 
 namespace
 {
-    constexpr int kW = 1500, kH = 1400;
+    constexpr int kW = 1500, kH = 1450;
     constexpr float K = 1.5f;
 
     juce::Typeface::Ptr loadTypeface (const char* data, int size)
@@ -190,97 +190,70 @@ void D4kLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int widt
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff000000), slot.getX(), 0.0f, juce::Colour (0xff2a2c31), slot.getRight(), 0.0f, false));
     g.fillRoundedRectangle (slot, 3.0f);
 
-    // tapa copiada de la referencia (Waves SSL): bloque blanco rectangular, 45:91 de proporcion, con estrias suaves,
-    // una linea negra fina al centro y un labio gris inferior
-    const float hh = (float) faderThumbHalf;                 // media altura (72 px de alto)
-    const float cw = 36.0f, ch = hh * 2.0f;
+    // tapa negra con linea blanca central (como la Big Six real)
+    const float hh = (float) faderThumbHalf * 0.62f;
+    const float cw = 40.0f, ch = hh * 2.0f;
     const juce::Rectangle<float> capR (cx - cw * 0.5f, sliderPos - hh, cw, ch);
-    juce::Path rr; rr.addRoundedRectangle (capR, 4.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.42f), 10, { 0, 4 }).drawForPath (g, rr);
+    juce::Path rr; rr.addRoundedRectangle (capR, 3.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 9, { 0, 4 }).drawForPath (g, rr);
     {
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (rr);
-        const float y0 = capR.getY();
-        auto Y = [&] (float f) { return y0 + ch * f; };
-        // cuerpo blanco
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffffff), 0.0f, Y (0.0f), juce::Colour (0xffe6e7e9), 0.0f, Y (0.19f), false));
-        g.fillRect (capR.getX(), Y (0.0f), cw, Y (0.19f) - Y (0.0f));
-        static const float cuts[] = { 0.19f, 0.285f, 0.375f, 0.505f, 0.588f, 0.67f, 0.76f, 0.888f };
-        for (int i = 0; i < 7; ++i)
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3b3f), 0.0f, capR.getY(), juce::Colour (0xff0e0e10), 0.0f, capR.getBottom(), false));
+        g.fillRect (capR);
+        for (int i = 1; i < 9; ++i)   // estrias horizontales
         {
-            const float ya = Y (cuts[i]), yb = (i == 6 ? Y (cuts[7]) : Y (cuts[i + 1]));
-            const bool center = (i == 2);
-            const float yTop = ya + 1.6f, yBot = center ? Y (0.488f) : yb;
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffdfdfd), 0.0f, yTop, juce::Colour (0xffeaebed), 0.0f, yBot, false));
-            g.fillRect (capR.getX(), yTop, cw, yBot - yTop);
+            const float y = capR.getY() + ch * (float) i / 9.0f;
+            if (i == 4 || i == 5) continue;
+            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (capR.getX(), y, cw, 1.4f);
+            g.setColour (juce::Colours::white.withAlpha (0.07f)); g.fillRect (capR.getX(), y + 1.4f, cw, 1.0f);
         }
-        // surcos: linea gris suave + brillo
-        for (float f : { 0.19f, 0.285f, 0.375f, 0.588f, 0.67f, 0.76f })
-        {
-            g.setColour (juce::Colour (0xffb4b6ba).withAlpha (0.95f)); g.fillRect (capR.getX(), Y (f), cw, 1.5f);
-            g.setColour (juce::Colours::white.withAlpha (0.9f));        g.fillRect (capR.getX(), Y (f) + 1.5f, cw, 1.0f);
-        }
-        // linea negra central
-        g.setColour (juce::Colour (0xff0d0d0f)); g.fillRect (capR.getX(), Y (0.488f), cw, 2.0f);
-        g.setColour (juce::Colour (0xff9a9ca0)); g.fillRect (capR.getX(), Y (0.488f) + 2.0f, cw, 1.0f);
-        // labio inferior gris
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffadaeb1), 0.0f, Y (0.888f), juce::Colour (0xff8d8e91), 0.0f, capR.getBottom(), false));
-        g.fillRect (capR.getX(), Y (0.888f), cw, capR.getBottom() - Y (0.888f));
-        g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillRect (capR.getX(), Y (0.888f), cw, 1.0f);
-        // bordes laterales suaves
-        g.setColour (juce::Colour (0xff9fa1a5).withAlpha (0.6f));
-        g.fillRect (capR.getX(), y0, 1.0f, ch); g.fillRect (capR.getRight() - 1.0f, y0, 1.0f, ch);
+        g.setColour (juce::Colour (0xfff2f2f4)); g.fillRect (capR.getX(), capR.getCentreY() - 1.5f, cw, 3.0f);
     }
-    g.setColour (juce::Colour (0xff8d8f93).withAlpha (0.7f));
-    g.strokePath (rr, juce::PathStrokeType (0.8f));
+    g.setColour (juce::Colour (0xff5b5d62).withAlpha (0.8f));
+    g.strokePath (rr, juce::PathStrokeType (0.9f));
 }
 
 //==============================================================================
 void D4kButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
-    // estilo "cristal": vidrio oscuro retroiluminado, el texto brilla ambar al prenderse
-    // (tambien lo usa el boton de ataque FAST/MED/SLOW, que siempre se ve en reposo)
+    // boton cuadrado claro estilo consola (como la Big Six real) con LED verde cuando esta activo
     const bool isCycle = (bool) getProperties().getWithDefault ("ssl", false);
     auto b = getLocalBounds().toFloat().reduced (2.0f);
     const bool on = getToggleState() && ! isCycle;
 
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff08090b), b.getX(), b.getY(), juce::Colour (0xff1e1f23), b.getX(), b.getBottom(), false));
-    g.fillRoundedRectangle (b, 5.0f);
-    g.setColour (juce::Colour (down ? 0xff5a5d66 : over ? 0xff52555d : 0xff464850));
-    g.drawRoundedRectangle (b.reduced (0.5f), 5.0f, 1.0f);
-    g.setColour (juce::Colours::black);
-    g.drawRoundedRectangle (b.reduced (3.0f), 3.0f, 1.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.05f));
-    g.drawHorizontalLine ((int) (b.getY() + 1.0f), b.getX() + 6.0f, b.getRight() - 6.0f);
+    juce::Path sh; sh.addRoundedRectangle (b, 3.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.5f), 3, { 0, 1 }).drawForPath (g, sh);
+    const bool pressed = down || on;
+    g.setGradientFill (juce::ColourGradient (juce::Colour (pressed ? 0xffc9cbd0 : 0xfff1f2f4), b.getX(), b.getY(),
+                                             juce::Colour (pressed ? 0xff9fa2a8 : 0xffc3c5ca), b.getX(), b.getBottom(), false));
+    g.fillRoundedRectangle (b, 3.0f);
+    g.setColour (juce::Colour (over ? 0xff6c6f77 : 0xff4a4d54));
+    g.drawRoundedRectangle (b.reduced (0.5f), 3.0f, 1.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
+    g.drawHorizontalLine ((int) (b.getY() + 1.0f), b.getX() + 3.0f, b.getRight() - 3.0f);
 
-    if (on)
-        for (int i = 0; i < 5; ++i)   // resplandor interior ambar
-        {
-            g.setColour (juce::Colour (0xffff8c1e).withAlpha (0.045f));
-            g.fillRoundedRectangle (b.reduced (8.0f - (float) i * 1.6f, 5.0f - (float) i * 0.8f), 5.0f);
-        }
+    // LED
+    {
+        const float r = juce::jlimit (2.0f, 3.2f, b.getHeight() * 0.13f);
+        const juce::Point<float> p (b.getRight() - r - 3.0f, b.getY() + r + 3.0f);
+        if (on) { g.setColour (juce::Colour (0xff5dff7a).withAlpha (0.35f)); g.fillEllipse (p.x - r * 2.2f, p.y - r * 2.2f, r * 4.4f, r * 4.4f); }
+        g.setColour (on ? juce::Colour (0xff7dff94) : juce::Colour (0xff3b5a43));
+        g.fillEllipse (p.x - r, p.y - r, r * 2.0f, r * 2.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.55f)); g.drawEllipse (p.x - r, p.y - r, r * 2.0f, r * 2.0f, 0.8f);
+    }
 
     const float size = (float) (double) getProperties().getWithDefault ("fs", b.getHeight() >= 26.0f ? 15.0 : 13.5);
     g.setFont (sectionFont (size));
-    const auto text = getButtonText();
-    if (on)
-    {
-        g.setColour (juce::Colour (0xffff8214).withAlpha (0.16f));
-        for (float dx : { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f })
-            for (float dy : { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f })
-                g.drawText (text, b.translated (dx, dy), juce::Justification::centred, false);
-        g.setColour (juce::Colour (0xffffb046));
-    }
-    else
-        g.setColour (juce::Colour (isCycle ? 0xffa4a7ae : 0xff5c5e64));
-    g.drawText (text, b, juce::Justification::centred, false);
+    g.setColour (juce::Colour (0xff25272b));
+    g.drawText (getButtonText(), b.withTrimmedTop (b.getHeight() * 0.18f), juce::Justification::centred, false);
 }
 
 //==============================================================================
 namespace Lay
 {
     constexpr int stripX0 = 14, micW = 140, stW = 120, masterX = 14 + 4 * 140 + 4 * 120, masterW = 276, mainX = masterX + masterW, mainW = 156;
-    constexpr int topH = 140, faderY = 950, faderH = 330, btnY = 1290, nameY = 1338, barY = 1372;
+    constexpr int topH = 140, faderY = 950, faderH = 380, btnY = 1340, nameY = 1388, barY = 1422;
     inline int stripXOf (int c) { return c < 4 ? stripX0 + c * micW : stripX0 + 4 * micW + (c - 4) * stW; }
     inline int stripWOf (int c) { return c < 4 ? micW : stW; }
 }
@@ -374,60 +347,52 @@ void BigSixAudioProcessorEditor::layoutStrip (int c, int x, int w)
     {
         addToggle (p + "phase", juce::String::fromUTF8 ("\xc3\x98"), x + 8, 160, 34, 28, 13.0f);
         addToggle (p + "hpf", "HPF", x + 8, 196, 34, 26, 10.0f);
-        addKnob (p + "gain", "GAIN", "dB", juce::Colour (0xffd8343f), 0.0, { { -20, "-20" }, { 0, "0" }, { 20, "+20" } }, (float) x + 96, 205, 17.0f);
+        addKnob (p + "gain", "GAIN", "dB", juce::Colour (0xffd8343f), 0.0, { { -20, "-20" }, { 0, "0" }, { 20, "+20" } }, (float) x + 92, 202, 23.0f);
     }
     else
     {
         addToggle (p + "mono", "MONO", x + 8, 178, 44, 28, 11.0f);
-        addKnob (p + "gain", "TRIM", "dB", juce::Colour (0xffd8343f), 0.0, { { -10, "-10" }, { 0, "0" }, { 20, "+20" } }, (float) x + 84, 205, 17.0f);
+        addKnob (p + "gain", "TRIM", "dB", juce::Colour (0xffd8343f), 0.0, { { -10, "-10" }, { 0, "0" }, { 20, "+20" } }, (float) x + 82, 202, 21.0f);
     }
-    // filas B y C: ST CUE 1 / 2
-    for (int q = 1; q <= 2; ++q)
+    // fila B: filtros HPF / LPF   fila C: envios a REVERB y DELAY
     {
-        const int y = q == 1 ? 305 : 435;
-        const juce::String k = p + "q" + juce::String (q);
-        if (mic)
-        {
-            addKnob (k + "pan", "PAN", "", juce::Colour (0xff3f7fd0), 0.0, panMarks, (float) x + 30, (float) y, 14.0f);
-            addToggle (k + "post", "POST", x + 58, y - 24, 38, 22, 9.5f);
-            addToggle (k + "on", "ON", x + 58, y + 2, 38, 22, 10.0f);
-            addKnob (k + "lvl", "", "", white, -80.0, cueMarks, (float) x + 118, (float) y, 14.0f);
-        }
-        else
-        {
-            addToggle (k + "post", "POST", x + 8, y - 24, 38, 22, 9.5f);
-            addToggle (k + "on", "ON", x + 8, y + 2, 38, 22, 10.0f);
-            addKnob (k + "lvl", "", "", white, -80.0, cueMarks, (float) x + 88, (float) y, 15.0f);
-        }
+        const float xa = mic ? 38.0f : 32.0f, xb = mic ? 104.0f : 88.0f;
+        addKnob (p + "hpff", "HPF", "", juce::Colour (0xffd9dbe0), 20.0, { { 20, "OFF" }, { 500, "500" } }, (float) x + xa, 294, 19.0f);
+        addKnob (p + "lpff", "LPF", "", juce::Colour (0xffd9dbe0), 20000.0, { { 2000, "2k" }, { 20000, "OFF" } }, (float) x + xb, 294, 19.0f);
+        addKnob (p + "q1lvl", "REV", "", juce::Colour (0xff8a5fd0), -80.0, cueMarks, (float) x + xa, 424, 19.0f);
+        addKnob (p + "q2lvl", "DLY", "", juce::Colour (0xffd08a3f), -80.0, cueMarks, (float) x + xb, 424, 19.0f);
     }
     // fila D: EQ
     if (mic)
     {
-        addKnob (p + "hfg", "", "", pink, 0.0, eqMarks, (float) x + 40, 590, 16.0f);
-        addToggle (p + "hfbell", "BELL", x + 84, 576, 44, 24, 10.0f);
-        addKnob (p + "mfg", "", "", orange, 0.0, eqMarks, (float) x + 40, 690, 16.0f);
-        addToggle (p + "eqin", "IN", x + 84, 676, 44, 24, 10.5f);
-        addKnob (p + "lfg", "", "", brown, 0.0, eqMarks, (float) x + 40, 790, 16.0f);
-        addToggle (p + "lf200", "200", x + 84, 764, 44, 22, 10.0f);
-        addToggle (p + "lfbell", "BELL", x + 84, 790, 44, 22, 10.0f);
+        addKnob (p + "hfg", "", "", pink, 0.0, eqMarks, (float) x + 40, 592, 22.0f);
+        addToggle (p + "hfbell", "BELL", x + 88, 576, 44, 24, 10.0f);
+        addKnob (p + "mfg", "", "", orange, 0.0, eqMarks, (float) x + 40, 692, 22.0f);
+        addToggle (p + "eqin", "IN", x + 88, 676, 44, 24, 10.5f);
+        addKnob (p + "lfg", "", "", brown, 0.0, eqMarks, (float) x + 40, 792, 22.0f);
+        addToggle (p + "lf200", "200", x + 88, 764, 44, 22, 10.0f);
+        addToggle (p + "lfbell", "BELL", x + 88, 790, 44, 22, 10.0f);
     }
     else
     {
-        addKnob (p + "hfg", "", "", pink, 0.0, eqMarks, (float) x + 44, 590, 16.0f);
-        addKnob (p + "mfg", "", "", orange, 0.0, eqMarks, (float) x + 44, 690, 16.0f);
-        addToggle (p + "eqin", "IN", x + 76, 676, 38, 24, 10.5f);
-        addKnob (p + "lfg", "", "", brown, 0.0, eqMarks, (float) x + 44, 790, 16.0f);
+        addKnob (p + "hfg", "", "", pink, 0.0, eqMarks, (float) x + 44, 592, 22.0f);
+        addKnob (p + "mfg", "", "", orange, 0.0, eqMarks, (float) x + 44, 692, 22.0f);
+        addToggle (p + "eqin", "IN", x + 80, 676, 34, 24, 10.5f);
+        addKnob (p + "lfg", "", "", brown, 0.0, eqMarks, (float) x + 44, 792, 22.0f);
     }
     // fila E: pan / compresor (mic) o balance (estereo)
     if (mic)
     {
-        addKnob (p + "pan", "PAN", "", juce::Colour (0xff3f7fd0), 0.0, panMarks, (float) x + 30, 862, 14.0f);
-        addKnob (p + "thr", "THRESHOLD", "", juce::Colour (0xff2faa7c), 20.0, { { 20, "+20" }, { 0, "0" }, { -20, "-20" } }, (float) x + 106, 862, 15.0f);
+        addKnob (p + "pan", "PAN", "", juce::Colour (0xff3f7fd0), 0.0, panMarks, (float) x + 32, 862, 17.0f);
+        addKnob (p + "thr", "THRESHOLD", "", juce::Colour (0xff2faa7c), 20.0, { { 20, "+20" }, { 0, "0" }, { -20, "-20" } }, (float) x + 104, 862, 18.0f);
         addToggle (p + "fast", "FAST", x + 8, 904, 44, 22, 9.5f);
         addToggle (p + "cin", "IN", x + 56, 904, 28, 22, 10.0f);
     }
     else
-        addKnob (p + "bal", "BALANCE", "", juce::Colour (0xff3f7fd0), 0.0, panMarks, (float) x + 60, 862, 15.0f);
+    {
+        addKnob (p + "panl", "PAN L", "", juce::Colour (0xff3f7fd0), -1.0, panMarks, (float) x + 32, 858, 19.0f);
+        addKnob (p + "panr", "PAN R", "", juce::Colour (0xff3f7fd0), 1.0, panMarks, (float) x + 88, 858, 19.0f);
+    }
 
     // fader y botones
     addFader (p + "lvl", x + (mic ? 26 : 16), faderY, 80, faderH);
@@ -448,40 +413,33 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
 
     // ---- master: compresor de bus tipo G ----
     const int mx = masterX;
-    addKnob ("g_thr", "THRESHOLD", "dB", juce::Colour (0xff2faa7c), 20.0, { { 20, "+20" }, { 10, "" }, { 0, "0" }, { -10, "" }, { -20, "-20" } }, (float) mx + 70, 235, 22.0f);
+    addKnob ("g_thr", "THRESHOLD", "dB", juce::Colour (0xff2faa7c), 20.0, { { 20, "+20" }, { 10, "" }, { 0, "0" }, { -10, "" }, { -20, "-20" } }, (float) mx + 70, 235, 26.4f);
     addToggle ("g_auto", "AUTO RELEASE", mx + 150, 168, 110, 24, 10.5f);
-    addKnob ("g_make", "MAKE UP", "dB", juce::Colour (0xff2faa7c), 0.0, { { 0, "0" }, { 10, "" }, { 20, "+20" } }, (float) mx + 206, 285, 20.0f);
+    addKnob ("g_make", "MAKE UP", "dB", juce::Colour (0xff2faa7c), 0.0, { { 0, "0" }, { 10, "" }, { 20, "+20" } }, (float) mx + 206, 285, 24.0f);
     addToggle ("g_in", "IN", mx + 20, 330, 52, 28, 11.0f);
-    // ST CUE masters
-    addKnob ("q1_master", "ST CUE 1 MASTER", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 70, 520, 19.0f);
-    addKnob ("q2_master", "ST CUE 2 MASTER", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 206, 520, 19.0f);
-    // phones
-    addToggle ("ph1_c1", "CUE 1", mx + 14, 668, 52, 22, 9.5f);
-    addToggle ("ph1_c2", "CUE 2", mx + 14, 696, 52, 22, 9.5f);
-    addKnob ("ph1_lvl", "PHONES 1", "", juce::Colour (0xff3f7fd0), -80.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 108, 695, 17.0f);
-    addToggle ("ph2_c1", "CUE 1", mx + 150, 668, 52, 22, 9.5f);
-    addToggle ("ph2_c2", "CUE 2", mx + 150, 696, 52, 22, 9.5f);
-    addKnob ("ph2_lvl", "PHONES 2", "", juce::Colour (0xff3f7fd0), -80.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 244, 695, 17.0f);
+    // efectos: reverb plate y delay 1/4
+    addKnob ("q1_master", "RETURN", "", juce::Colour (0xff8a5fd0), 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 70, 520, 22.8f);
+    addKnob ("rev_decay", "DECAY", "s", juce::Colour (0xff8a5fd0), 2.0, { { 0.5, "0.5" }, { 2, "2" }, { 6, "6" } }, (float) mx + 206, 520, 22.8f);
+    addKnob ("q2_master", "RETURN", "", juce::Colour (0xffd08a3f), 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 70, 695, 22.8f);
+    addKnob ("dly_fb", "FEEDBACK", "%", juce::Colour (0xffd08a3f), 35.0, { { 0, "0" }, { 45, "" }, { 90, "90" } }, (float) mx + 206, 695, 22.8f);
     // EXT
-    addKnob ("ext1_lvl", "EXT 1 LEVEL", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 20, "+20" } }, (float) mx + 70, 840, 17.0f);
-    addKnob ("ext2_lvl", "EXT 2 LEVEL", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 20, "+20" } }, (float) mx + 206, 840, 17.0f);
+    addKnob ("ext1_lvl", "EXT 1 LEVEL", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 20, "+20" } }, (float) mx + 70, 840, 20.4f);
+    addKnob ("ext2_lvl", "EXT 2 LEVEL", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 20, "+20" } }, (float) mx + 206, 840, 20.4f);
     // monitor
     addRadio (2, "EXT 1", mx + 12, 925, 58, 24); addRadio (3, "EXT 2", mx + 76, 925, 58, 24);
     addRadio (0, "MAIN", mx + 142, 925, 58, 24); addRadio (1, "BUS B", mx + 206, 925, 58, 24);
-    addKnob ("mon_dimlvl", "DIM", "dB", juce::Colour (0xff1b1c20), -20.0, { { -30, "-30" }, { -3, "-3" } }, (float) mx + 62, 1040, 15.0f);
+    addKnob ("mon_dimlvl", "DIM", "dB", juce::Colour (0xff1b1c20), -20.0, { { -30, "-30" }, { -3, "-3" } }, (float) mx + 62, 1040, 18.0f);
     addToggle ("mon_dim", "DIM", mx + 28, 1085, 64, 34, 12.0f);
     addToggle ("mon_mono", "MONO", mx + 184, 1000, 64, 34, 12.0f);
-    addKnob ("mon_lvl", "MONITOR LEVEL", "", juce::Colour (0xff3f7fd0), 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 138, 1205, 32.0f);
+    addKnob ("mon_lvl", "MONITOR LEVEL", "", juce::Colour (0xff3f7fd0), 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) mx + 138, 1205, 38.4f);
     addToggle ("mon_cut", "CUT", mx + 200, 1255, 64, 34, 12.0f);
 
     // ---- columna MAIN ----
     const int rx = mainX;
-    addKnob ("bb_lvl", "BUS B MASTER", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) rx + 58, 520, 18.0f);
+    addKnob ("bb_lvl", "BUS B MASTER", "", white, 0.0, M { { -80, inf }, { -40, "" }, { 0, "0" }, { 10, "+10" } }, (float) rx + 58, 520, 21.6f);
     addToggle ("bb_mute", "MUTE", rx + 98, 505, 54, 30, 10.5f);
     addToggle ("ext1_main", "EXT 1", rx + 18, 625, 120, 26, 10.5f);
     addToggle ("ext2_main", "EXT 2", rx + 18, 659, 120, 26, 10.5f);
-    addToggle ("cue1_main", "CUE 1 > G COMP", rx + 18, 693, 120, 26, 10.0f);
-    addToggle ("cue2_main", "CUE 2 > MAIN", rx + 18, 727, 120, 26, 10.0f);
     addFader ("m_lvl", rx + 18, faderY, 80, faderH);
 
     // sincroniza los botones del monitor con el parametro
@@ -552,19 +510,31 @@ void BigSixAudioProcessorEditor::buildTexture()
             g.drawLine (x, yy, juce::jmin (x + len, (float) r.getRight()), yy, 1.0f);
         }
     };
+    auto bevel = [&] (juce::Rectangle<int> r)
+    {
+        const auto rf = r.toFloat();
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.08f), rf.getX(), 0.0f, juce::Colours::transparentWhite, rf.getX() + rf.getWidth() * 0.45f, 0.0f, false));
+        g.fillRect (r);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::transparentBlack, rf.getX() + rf.getWidth() * 0.5f, 0.0f, juce::Colours::black.withAlpha (0.26f), rf.getRight(), 0.0f, false));
+        g.fillRect (r);
+        g.setColour (juce::Colours::white.withAlpha (0.24f)); g.fillRect (r.getX(), r.getY(), r.getWidth(), 2); g.fillRect (r.getX(), r.getY(), 2, r.getHeight());
+        g.setColour (juce::Colours::black.withAlpha (0.60f)); g.fillRect (r.getX(), r.getBottom() - 2, r.getWidth(), 2); g.fillRect (r.getRight() - 2, r.getY(), 2, r.getHeight());
+    };
     brushed ({ 0, 0, kW, kH }, juce::Colour (0xff1e2026), juce::Colour (0xff121419), 0.05f, false);
     brushed ({ 0, 0, kW, topH }, juce::Colour (0xff23262d), juce::Colour (0xff17191e), 0.07f, false);
     for (int c = 0; c < BigSixAudioProcessor::kCh; ++c)
     {
         const int x = stripXOf (c), w = stripWOf (c);
         brushed ({ x, topH, w, faderY - 20 - topH }, juce::Colour (0xff343841), juce::Colour (0xff272a31), 0.10f, false);
-        brushed ({ x, faderY - 20, w, barY - faderY + 20 }, juce::Colour (0xffcbcdd1), juce::Colour (0xffadafb4), 0.10f, true);
+        brushed ({ x, faderY - 20, w, barY - faderY + 20 }, juce::Colour (0xff2d3037), juce::Colour (0xff22252b), 0.08f, false);
+        bevel ({ x, topH, w, faderY - 20 - topH }); bevel ({ x, faderY - 20, w, barY - faderY + 20 });
         g.setColour (juce::Colour (0xff07080a)); g.fillRect (x - 2, topH, 3, barY - topH);
         g.setColour (juce::Colours::white.withAlpha (0.10f)); g.fillRect (x + 1, topH, 1, barY - topH);
     }
     brushed ({ masterX, topH, masterW, barY - topH }, juce::Colour (0xff343841), juce::Colour (0xff272a31), 0.10f, false);
     brushed ({ mainX, topH, mainW, faderY - 20 - topH }, juce::Colour (0xff343841), juce::Colour (0xff272a31), 0.10f, false);
-    brushed ({ mainX, faderY - 20, mainW, barY - faderY + 20 }, juce::Colour (0xffcbcdd1), juce::Colour (0xffadafb4), 0.10f, true);
+    brushed ({ mainX, faderY - 20, mainW, barY - faderY + 20 }, juce::Colour (0xff2d3037), juce::Colour (0xff22252b), 0.08f, false);
+    bevel ({ masterX, topH, masterW, barY - topH }); bevel ({ mainX, topH, mainW, faderY - 20 - topH }); bevel ({ mainX, faderY - 20, mainW, barY - faderY + 20 });
     for (int x : { masterX, mainX, mainX + mainW })
     {
         g.setColour (juce::Colour (0xff07080a)); g.fillRect (x - 2, topH, 3, barY - topH);
@@ -667,10 +637,10 @@ void BigSixAudioProcessorEditor::drawFaderScale (juce::Graphics& g, juce::Slider
                     T { -40, "40" }, T { -50, "50" }, T { -80, "\xe2\x88\x9e" } })
     {
         const float y = bottom - (float) f.valueToProportionOfLength (t.v) * (bottom - top);
-        g.setColour (juce::Colour (0xff3a3c42));
+        g.setColour (juce::Colour (0xffb7bac2));
         g.drawLine (cx - 30.0f, y, cx - 22.0f, y, 1.2f);
         g.drawLine (cx + 22.0f, y, cx + 30.0f, y, 1.2f);
-        g.setColour (juce::Colour (0xff34363c));
+        g.setColour (juce::Colour (0xffe6e8ec));
         g.drawText (juce::CharPointer_UTF8 (t.t), juce::Rectangle<float> (cx - 56.0f, y - 8.0f, 24.0f, 16.0f), juce::Justification::centredRight, false);
     }
 }
@@ -682,7 +652,9 @@ void BigSixAudioProcessorEditor::drawTop (juce::Graphics& g)
     {
         g.setColour (juce::Colour (0xff050608)); g.fillEllipse (cx - 26.0f, cy - 26.0f, 52.0f, 52.0f);
         g.setColour (juce::Colour (0xff3a3d45)); g.drawEllipse (cx - 26.0f, cy - 26.0f, 52.0f, 52.0f, 2.0f);
-        g.setColour (juce::Colour (0xff15171b)); g.fillEllipse (cx - 18.0f, cy - 18.0f, 36.0f, 36.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff050608), cx, cy - 18.0f, juce::Colour (0xff2b2e35), cx, cy + 18.0f, false));
+        g.fillEllipse (cx - 18.0f, cy - 18.0f, 36.0f, 36.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.22f)); g.drawEllipse (cx - 26.0f, cy - 25.0f, 52.0f, 52.0f, 1.0f);
         g.setColour (juce::Colour (0xff6b6e75));
         for (auto d : { juce::Point<float> (-7, 5), juce::Point<float> (7, 5), juce::Point<float> (0, -8) }) g.fillEllipse (cx + d.x - 2.5f, cy + d.y - 2.5f, 5.0f, 5.0f);
     };
@@ -693,6 +665,27 @@ void BigSixAudioProcessorEditor::drawTop (juce::Graphics& g)
         g.drawEllipse (cx - r, cy - r, r * 2, r * 2, 2.0f);
         g.setColour (juce::Colour (0xff15171b)); g.fillEllipse (cx - r * 0.55f, cy - r * 0.55f, r * 1.1f, r * 1.1f);
     };
+    // boton blanco decorativo (solo adorno) con su rotulo debajo y LED opcional
+    auto deco = [&] (float x, float y, float w, float h, const juce::String& cap, bool capLeft = false)
+    {
+        juce::Rectangle<float> r (x, y, w, h);
+        juce::Path sp; sp.addRoundedRectangle (r, 2.0f);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 3, { 0, 2 }).drawForPath (g, sp);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff4f5f7), x, y, juce::Colour (0xffb9bbc1), x, y + h, false));
+        g.fillRoundedRectangle (r, 2.0f);
+        g.setColour (juce::Colour (0xff3d4046)); g.drawRoundedRectangle (r.reduced (0.5f), 2.0f, 1.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.7f)); g.drawHorizontalLine ((int) y + 1, x + 2.0f, x + w - 2.0f);
+        g.setColour (juce::Colour (0xffd9dce2)); g.setFont (labelFont (8.0f));
+        if (capLeft) g.drawText (cap, juce::Rectangle<float> (x - 34.0f, y, 31.0f, h), juce::Justification::centredRight, false);
+        else         g.drawText (cap, juce::Rectangle<float> (x - 10.0f, y + h + 2.0f, w + 20.0f, 10.0f), juce::Justification::centred, false);
+    };
+    auto redLed = [&] (float cx, float cy)
+    {
+        g.setColour (juce::Colour (0xffff3a2a).withAlpha (0.30f)); g.fillEllipse (cx - 8.0f, cy - 8.0f, 16.0f, 16.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffff8a7a), cx - 2.0f, cy - 2.0f, juce::Colour (0xffc01808), cx + 3.0f, cy + 3.0f, true));
+        g.fillEllipse (cx - 4.0f, cy - 4.0f, 8.0f, 8.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawEllipse (cx - 4.0f, cy - 4.0f, 8.0f, 8.0f, 0.8f);
+    };
     g.setFont (sectionFont (11.0f).withExtraKerningFactor (0.1f));
     for (int c = 0; c < 4; ++c)
     {
@@ -700,10 +693,20 @@ void BigSixAudioProcessorEditor::drawTop (juce::Graphics& g)
         socketXlr (x + 40.0f, 52.0f);
         socketJack (x + 102.0f, 40.0f, 17.0f);
         g.setColour (juce::Colour (0xffd9dce2));
-        g.drawText ("IN " + juce::String (c + 1), juce::Rectangle<float> (x + 6.0f, 100.0f, (float) micW - 12.0f, 18.0f), juce::Justification::centredLeft, false);
-        g.setColour (juce::Colour (0xff7e828b)); g.setFont (labelFont (9.5f));
-        g.drawText ("MIC / LINE", juce::Rectangle<float> (x + 6.0f, 100.0f, (float) micW - 12.0f, 18.0f), juce::Justification::centredRight, false);
+        g.drawText ("SUPERANALOGUE IN " + juce::String (c + 1), juce::Rectangle<float> (x + 6.0f, 118.0f, (float) micW - 12.0f, 16.0f), juce::Justification::centredLeft, false);
+        redLed (x + 12.0f, 90.0f);
+        deco (x + 28.0f, 83.0f, 22.0f, 14.0f, "48V"); deco (x + 60.0f, 83.0f, 22.0f, 14.0f, "HPF"); deco (x + 92.0f, 83.0f, 22.0f, 14.0f, "[LINE]");
+        deco (x + 97.0f, 62.0f, 22.0f, 12.0f, "HI-Z", true);
         g.setFont (sectionFont (11.0f).withExtraKerningFactor (0.1f));
+    }
+    // entrada de talkback (adorno)
+    {
+        const float tx = (float) masterX - 74.0f;
+        socketXlr (tx, 52.0f);
+        redLed (tx - 36.0f, 90.0f);
+        deco (tx - 20.0f, 83.0f, 22.0f, 14.0f, "48V"); deco (tx + 12.0f, 83.0f, 22.0f, 14.0f, "LMC");
+        g.setColour (juce::Colour (0xffd9dce2)); g.setFont (sectionFont (11.0f).withExtraKerningFactor (0.1f));
+        g.drawText ("TALKBACK IN", juce::Rectangle<float> (tx - 60.0f, 118.0f, 120.0f, 16.0f), juce::Justification::centred, false);
     }
     // logo
     {
@@ -732,12 +735,15 @@ void BigSixAudioProcessorEditor::drawTop (juce::Graphics& g)
         g.setColour (juce::Colour (0xff7e828b)); g.setFont (labelFont (9.5f));
         g.drawText ("1L  1R", juce::Rectangle<float> (x0 - 20.0f, 120.0f, 80.0f, 14.0f), juce::Justification::centred, false);
         g.drawText ("2L  2R", juce::Rectangle<float> (x0 + 46.0f, 120.0f, 80.0f, 14.0f), juce::Justification::centred, false);
-        g.setColour (juce::Colour (0xffd9dce2)); g.setFont (sectionFont (11.0f).withExtraKerningFactor (0.1f));
-        g.drawText ("PHONES", juce::Rectangle<float> ((float) mainX + 40.0f, 12.0f, 80.0f, 16.0f), juce::Justification::centred, false);
-        socketJack ((float) mainX + 80.0f, 52.0f, 15.0f); socketJack ((float) mainX + 80.0f, 98.0f, 15.0f);
-        g.setColour (juce::Colour (0xff7e828b)); g.setFont (labelFont (9.5f));
-        g.drawText ("1", juce::Rectangle<float> ((float) mainX + 100.0f, 44.0f, 14.0f, 14.0f), juce::Justification::centred, false);
-        g.drawText ("2", juce::Rectangle<float> ((float) mainX + 100.0f, 90.0f, 14.0f, 14.0f), juce::Justification::centred, false);
+        // salidas de auriculares (adorno)
+        const float px = (float) mainX + 80.0f;
+        socketJack (px, 52.0f, 15.0f); socketJack (px, 98.0f, 15.0f);
+        g.setColour (juce::Colour (0xffd9dce2)); g.setFont (labelFont (10.0f));
+        g.drawText ("1", juce::Rectangle<float> (px + 20.0f, 45.0f, 14.0f, 14.0f), juce::Justification::centred, false);
+        g.drawText ("2", juce::Rectangle<float> (px + 20.0f, 91.0f, 14.0f, 14.0f), juce::Justification::centred, false);
+        juce::Path hp; hp.addCentredArc (px - 40.0f, 78.0f, 9.0f, 9.0f, 0.0f, -1.9f, 1.9f, true);
+        g.setColour (juce::Colour (0xffd9dce2)); g.strokePath (hp, juce::PathStrokeType (2.0f));
+        g.fillRoundedRectangle (px - 51.0f, 79.0f, 4.0f, 8.0f, 1.5f); g.fillRoundedRectangle (px - 33.0f, 79.0f, 4.0f, 8.0f, 1.5f);
     }
 }
 
@@ -793,8 +799,9 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
 
     auto groove = [&] (float y, float x0, float x1)
     {
-        g.setColour (juce::Colour (0xff0a0b0d)); g.drawLine (x0, y, x1, y, 1.4f);
-        g.setColour (juce::Colours::white.withAlpha (0.18f)); g.drawLine (x0, y + 1.5f, x1, y + 1.5f, 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.drawLine (x0, y - 1.5f, x1, y - 1.5f, 1.4f);
+        g.setColour (juce::Colour (0xff060708)); g.drawLine (x0, y, x1, y, 1.6f);
+        g.setColour (juce::Colours::white.withAlpha (0.28f)); g.drawLine (x0, y + 1.6f, x1, y + 1.6f, 1.2f);
     };
     auto label = [&] (const juce::String& t, float x, float y, float size, juce::Justification j = juce::Justification::centredLeft, float w = 150.0f)
     {
@@ -811,7 +818,7 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
         const bool mic = c < 4;
         g.setColour (juce::Colour (0xffe4e6ec)); g.setFont (numberFont (15.0f));
         g.drawText (mic ? juce::String (c + 1) : juce::String (stNames[c - 4]), juce::Rectangle<float> ((float) x + 8.0f, 142.0f, 80.0f, 16.0f), juce::Justification::centredLeft, false);
-        label ("ST CUE 1", (float) x + 8.0f, 346.0f, 10.0f); label ("ST CUE 2", (float) x + 8.0f, 476.0f, 10.0f);
+        label ("FILTERS", (float) x + 8.0f, 346.0f, 10.0f); label ("SENDS", (float) x + 8.0f, 476.0f, 10.0f);
         groove (356.0f, (float) x + 4.0f, (float) (x + w) - 6.0f); groove (486.0f, (float) x + 4.0f, (float) (x + w) - 6.0f);
         label ("EQ", (float) x + 8.0f, 542.0f, 12.0f);
         groove (556.0f, (float) x + 4.0f, (float) (x + w) - 6.0f);
@@ -835,14 +842,14 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
         auto& fs = faders[(size_t) c]->slider;
         drawFaderScale (g, fs);
         const int nb = mic ? 1 : 2;
-        const juce::Rectangle<float> mr ((float) (x + w - (mic ? 22 : 34)), (float) faderY + 10.0f, mic ? 10.0f : 20.0f, (float) faderH - 20.0f);
+        const juce::Rectangle<float> mr ((float) (x + w - (mic ? 22 : 34)), (float) faderY + 10.0f, mic ? 10.0f : 20.0f, 310.0f);
         drawBars (g, mr, nb, lvl[c], hold[c]);
         meterRects.push_back (mr.expanded (6.0f, 8.0f).getSmallestIntegerContainer());
-        g.setColour (juce::Colour (0xff3a3c42)); g.setFont (sectionFont (11.0f).withExtraKerningFactor (0.12f));
+        g.setColour (juce::Colour (0xffc3c6cd)); g.setFont (sectionFont (11.0f).withExtraKerningFactor (0.12f));
         {
             const juce::String sn = senderNames[c];
             const juce::String def = mic ? "SUPERANALOGUE IN " + juce::String (c + 1) : "STEREO IN " + juce::String (stNames[c - 4]).fromFirstOccurrenceOf ("ST ", false, false);
-            if (sn.isNotEmpty()) { g.setColour (juce::Colour (0xff1f7a4d)); g.setFont (sectionFont (12.5f).withExtraKerningFactor (0.08f)); }
+            if (sn.isNotEmpty()) { g.setColour (juce::Colour (0xff66e6a0)); g.setFont (sectionFont (12.5f).withExtraKerningFactor (0.08f)); }
             g.drawText (sn.isNotEmpty() ? sn.toUpperCase() : def, juce::Rectangle<float> ((float) x + 2.0f, (float) nameY, (float) w - 4.0f, 24.0f), juce::Justification::centred, true);
         }
     }
@@ -861,9 +868,9 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
         for (int i = 0; i < 5; ++i) g.drawText (nums[i], juce::Rectangle<float> (lr.getX() + lr.getWidth() * (((float) i + 0.5f) / 5.0f) - 10.0f, lr.getBottom() + 1.0f, 20.0f, 12.0f), juce::Justification::centred, false);
     }
     groove (410.0f, mx + 4.0f, mx + (float) masterW - 6.0f);
-    label ("ST CUE MASTERS", mx + 8.0f, 436.0f, 12.0f);
+    label ("REVERB  PLATE", mx + 8.0f, 436.0f, 12.0f);
     groove (600.0f, mx + 4.0f, mx + (float) masterW - 6.0f);
-    label ("PHONES", mx + 8.0f, 628.0f, 12.0f);
+    label ("DELAY  1/4 (TEMPO)", mx + 8.0f, 610.0f, 12.0f);
     groove (770.0f, mx + 4.0f, mx + (float) masterW - 6.0f);
     label ("EXT LEVEL", mx + 8.0f, 792.0f, 12.0f);
     groove (895.0f, mx + 4.0f, mx + (float) masterW - 6.0f);
@@ -904,10 +911,10 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
     {
         auto& fs = faders.back()->slider;
         drawFaderScale (g, fs);
-        const juce::Rectangle<float> mr (rx + 106.0f, (float) faderY + 10.0f, 28.0f, (float) faderH - 20.0f);
+        const juce::Rectangle<float> mr (rx + 106.0f, (float) faderY + 10.0f, 28.0f, 310.0f);
         drawBars (g, mr, 2, mainLvl, mainHold);
         meterRects.push_back (mr.expanded (6.0f, 8.0f).getSmallestIntegerContainer());
-        g.setColour (juce::Colour (0xff3a3c42)); g.setFont (sectionFont (12.0f).withExtraKerningFactor (0.2f));
+        g.setColour (juce::Colour (0xffc3c6cd)); g.setFont (sectionFont (12.0f).withExtraKerningFactor (0.2f));
         g.drawText ("MAIN", juce::Rectangle<float> (rx, (float) nameY, (float) mainW, 24.0f), juce::Justification::centred, false);
     }
 

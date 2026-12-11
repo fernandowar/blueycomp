@@ -4,6 +4,8 @@
 #include <atomic>
 #include <array>
 #include "ConsoleDsp.h"
+#include "Fx.h"
+#include "SharedBus.h"
 
 // Dark Big Six: consola completa estilo SSL Big Six (SuperAnalogue). 4 canales mic/linea (mono) + 4 canales estereo,
 // cada uno con EQ de 3 bandas (voicing Dark 4K), compresor Dark VCA (mic), 2 envios ST CUE, fader, mute, bus B y PFL.
@@ -14,10 +16,10 @@ class BigSixAudioProcessor : public juce::AudioProcessor
 {
 public:
     static constexpr int kCh = bs::kCh, kMic = bs::kMic;
-    enum CP { cGain, cPhase, cHpf, cMono, cBal, cPan, cQ1On, cQ1Post, cQ1Pan, cQ1Lvl, cQ2On, cQ2Post, cQ2Pan, cQ2Lvl,
+    enum CP { cGain, cPhase, cHpf, cMono, cPanL, cPanR, cPan, cHpfF, cLpfF, cQ1Lvl, cQ2Lvl,
               cEqIn, cHfG, cHfBell, cMfG, cLfG, cLfBell, cLf200, cCin, cThr, cFast, cLvl, cMute, cBB, cPfl, cCount };
-    enum MP { mThr, mAuto, mMake, mIn, mLvl, bbLvl, bbMute, ext1Lvl, ext2Lvl, ext1Main, ext2Main, cue1Main, cue2Main,
-              q1Master, q2Master, ph1C1, ph1C2, ph1Lvl, ph2C1, ph2C2, ph2Lvl, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, mCount };
+    enum MP { mThr, mAuto, mMake, mIn, mLvl, bbLvl, bbMute, ext1Lvl, ext2Lvl, ext1Main, ext2Main,
+              q1Master, q2Master, revDecay, dlyFb, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, mCount };
 
     BigSixAudioProcessor();
     ~BigSixAudioProcessor() override = default;
@@ -67,8 +69,12 @@ private:
     std::array<bs::Strip, kCh> strips;
     bs::VcaComp gcomp;
     // suavizados
-    bs::Smooth chGain[kCh], chFader[kCh], chPan[kCh], chQ1[kCh], chQ2[kCh], chBal[kCh];
-    bs::Smooth mMainLvl, mBBLvl, mExt1, mExt2, mQ1, mQ2, mPh1, mPh2, mMon, mMakeSm, mDim;
+    bsfx::PlateReverb reverb;
+    bsfx::PingPongDelay delayFx;
+    d4k::Biquad chHp[kCh], chLp[kCh];
+    float lastHp[kCh] {}, lastLp[kCh] {};
+    bs::Smooth chGain[kCh], chFader[kCh], chPan[kCh], chQ1[kCh], chQ2[kCh], chPanL[kCh], chPanR[kCh];
+    bs::Smooth mMainLvl, mBBLvl, mExt1, mExt2, mQ1, mQ2, mMon, mMakeSm, mDim;
     // copia privada de las entradas (las salidas del host se solapan con ellas)
     std::array<juce::AudioBuffer<float>, 10> inCopy;
     std::array<int, 10> inChans {};

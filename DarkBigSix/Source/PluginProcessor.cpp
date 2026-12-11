@@ -43,8 +43,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BigSixAudioProcessor::create
     auto lvlKnob = [&] (const juce::String& id, const juce::String& name, float hi, float def)
     { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (-80.0f, hi, 0.1f, 2.5f), def,
                                   Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return infText (x, 1); }))); };
-    auto panKnob = [&] (const juce::String& id, const juce::String& name)
-    { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f,
+    auto panKnob = [&] (const juce::String& id, const juce::String& name, float def = 0.0f)
+    { l.add (std::make_unique<F> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), def,
                                   Attr().withStringFromValueFunction ([] (float x, int) { return std::abs (x) < 0.01f ? juce::String ("C") : (x < 0 ? "L" : "R") + juce::String ((int) std::lround (std::abs (x) * 100.0f)); }))); };
     juce::NormalisableRange<float> thr (-20.0f, 20.0f,
         [] (float s, float e, float pr) { return e - pr * (e - s); },
@@ -56,15 +56,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout BigSixAudioProcessor::create
         const juce::String n = "Ch " + juce::String (c + 1) + " ";
         const bool mic = isMic (c);
         if (mic) { flt (cid (c, "gain"), n + "Gain", { -20.0f, 20.0f, 0.1f }, 0.0f); sw (cid (c, "phase"), n + "Phase", false); sw (cid (c, "hpf"), n + "HPF", false); }
-        else     { flt (cid (c, "gain"), n + "Trim", { -10.0f, 20.0f, 0.1f }, 0.0f); sw (cid (c, "mono"), n + "Mono", false); panKnob (cid (c, "bal"), n + "Balance"); }
-        for (int q = 1; q <= 2; ++q)
-        {
-            const juce::String k = "q" + juce::String (q);
-            sw (cid (c, (k + "on").toRawUTF8()), n + "Cue " + juce::String (q) + " On", true);
-            sw (cid (c, (k + "post").toRawUTF8()), n + "Cue " + juce::String (q) + " Post", false);
-            if (mic) panKnob (cid (c, (k + "pan").toRawUTF8()), n + "Cue " + juce::String (q) + " Pan");
-            lvlKnob (cid (c, (k + "lvl").toRawUTF8()), n + "Cue " + juce::String (q) + " Level", 0.0f, -80.0f);
-        }
+        else     { flt (cid (c, "gain"), n + "Trim", { -10.0f, 20.0f, 0.1f }, 0.0f); sw (cid (c, "mono"), n + "Mono", false); panKnob (cid (c, "panl"), n + "Pan L", -1.0f); panKnob (cid (c, "panr"), n + "Pan R", 1.0f); }
+        // filtros pasa-altos / pasa-bajos (12 dB/oct). Al tope del recorrido quedan apagados.
+        l.add (std::make_unique<F> (juce::ParameterID { cid (c, "hpff"), 1 }, n + "High-Pass", juce::NormalisableRange<float> (20.0f, 500.0f, 1.0f, 0.4f), 20.0f,
+                                    Attr().withLabel ("Hz").withStringFromValueFunction ([] (float x, int) { return x <= 21.0f ? juce::String ("OFF") : juce::String ((int) std::lround (x)) + " Hz"; })));
+        l.add (std::make_unique<F> (juce::ParameterID { cid (c, "lpff"), 1 }, n + "Low-Pass", juce::NormalisableRange<float> (2000.0f, 20000.0f, 10.0f, 0.4f), 20000.0f,
+                                    Attr().withLabel ("Hz").withStringFromValueFunction ([] (float x, int) { return x >= 19900.0f ? juce::String ("OFF") : juce::String (x / 1000.0f, 1) + " k"; })));
+        lvlKnob (cid (c, "q1lvl"), n + "Reverb Send", 0.0f, -80.0f);
+        lvlKnob (cid (c, "q2lvl"), n + "Delay Send", 0.0f, -80.0f);
         sw (cid (c, "eqin"), n + "EQ In", true);
         flt (cid (c, "hfg"), n + "HF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
         flt (cid (c, "mfg"), n + "MF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
@@ -93,10 +92,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BigSixAudioProcessor::create
     sw ("bb_mute", "Bus B Mute", false);
     lvlKnob ("ext1_lvl", "Ext 1 Level", 20.0f, 0.0f); lvlKnob ("ext2_lvl", "Ext 2 Level", 20.0f, 0.0f);
     sw ("ext1_main", "Ext 1 To Main", false); sw ("ext2_main", "Ext 2 To Main", false);
-    sw ("cue1_main", "Cue 1 To Main (G Comp)", false); sw ("cue2_main", "Cue 2 To Main", false);
-    lvlKnob ("q1_master", "ST Cue 1 Master", 10.0f, 0.0f); lvlKnob ("q2_master", "ST Cue 2 Master", 10.0f, 0.0f);
-    sw ("ph1_c1", "Phones 1 Cue 1", true); sw ("ph1_c2", "Phones 1 Cue 2", false); lvlKnob ("ph1_lvl", "Phones 1 Level", 10.0f, -80.0f);
-    sw ("ph2_c1", "Phones 2 Cue 1", false); sw ("ph2_c2", "Phones 2 Cue 2", true); lvlKnob ("ph2_lvl", "Phones 2 Level", 10.0f, -80.0f);
+    lvlKnob ("q1_master", "Reverb Return", 10.0f, 0.0f); lvlKnob ("q2_master", "Delay Return", 10.0f, 0.0f);
+    flt ("rev_decay", "Reverb Decay", { 0.5f, 6.0f, 0.1f }, 2.0f);
+    flt ("dly_fb", "Delay Feedback", { 0.0f, 90.0f, 1.0f }, 35.0f);
     l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "mon_src", 1 }, "Monitor Source", juce::StringArray { "Main", "Bus B", "Ext 1", "Ext 2" }, 0));
     lvlKnob ("mon_lvl", "Monitor Level", 10.0f, 0.0f);
     sw ("mon_dim", "Dim", false);
@@ -113,19 +111,19 @@ BigSixAudioProcessor::BigSixAudioProcessor()
           const char* in[] = { "Ch 2", "Ch 3", "Ch 4", "St 5/6", "St 7/8", "St 9/10", "St 11/12", "Ext 1", "Ext 2" };
           for (auto* n : in) p = p.withInput (n, juce::AudioChannelSet::stereo(), false);
           p = p.withOutput ("Main", juce::AudioChannelSet::stereo(), true);
-          const char* out[] = { "Bus B", "Cue 1", "Cue 2", "Monitor", "Phones 1", "Phones 2" };
+          const char* out[] = { "Bus B", "Monitor" };
           for (auto* n : out) p = p.withOutput (n, juce::AudioChannelSet::stereo(), false);
           return p;
       }()),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
-    static const char* cn[cCount] = { "gain", "phase", "hpf", "mono", "bal", "pan", "q1on", "q1post", "q1pan", "q1lvl", "q2on", "q2post", "q2pan", "q2lvl",
+    static const char* cn[cCount] = { "gain", "phase", "hpf", "mono", "panl", "panr", "pan", "hpff", "lpff", "q1lvl", "q2lvl",
                                       "eqin", "hfg", "hfbell", "mfg", "lfg", "lfbell", "lf200", "cin", "thr", "fast", "lvl", "mute", "bb", "pfl" };
     for (int c = 0; c < kCh; ++c)
         for (int p = 0; p < cCount; ++p)
             cprm[c][p] = apvts.getRawParameterValue (cid (c, cn[p]));   // nullptr si ese canal no tiene el parametro
-    static const char* mn[mCount] = { "g_thr", "g_auto", "g_make", "g_in", "m_lvl", "bb_lvl", "bb_mute", "ext1_lvl", "ext2_lvl", "ext1_main", "ext2_main", "cue1_main", "cue2_main",
-                                      "q1_master", "q2_master", "ph1_c1", "ph1_c2", "ph1_lvl", "ph2_c1", "ph2_c2", "ph2_lvl", "mon_src", "mon_lvl", "mon_dim", "mon_dimlvl", "mon_cut", "mon_mono" };
+    static const char* mn[mCount] = { "g_thr", "g_auto", "g_make", "g_in", "m_lvl", "bb_lvl", "bb_mute", "ext1_lvl", "ext2_lvl", "ext1_main", "ext2_main",
+                                      "q1_master", "q2_master", "rev_decay", "dly_fb", "mon_src", "mon_lvl", "mon_dim", "mon_dimlvl", "mon_cut", "mon_mono" };
     for (int p = 0; p < mCount; ++p) mprm[p] = apvts.getRawParameterValue (mn[p]);
     for (auto& a : chPeak) { a[0] = 0.0f; a[1] = 0.0f; }
     for (auto& a : chDyn) { a[0] = a[1] = a[2] = 1.0f; }
@@ -151,10 +149,12 @@ void BigSixAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     {
         const int seed = 1 + c * 7;   // tolerancia fija por canal
         strips[(size_t) c].prepare (sr, seed, isMic (c) ? 1 : 2);
-        chGain[c] = {}; chFader[c] = {}; chPan[c] = {}; chQ1[c] = {}; chQ2[c] = {}; chBal[c] = {};
+        chGain[c] = {}; chFader[c] = {}; chPan[c] = {}; chQ1[c] = {}; chQ2[c] = {}; chPanL[c] = {}; chPanR[c] = {};
     }
     gcomp.prepare (sr);
-    mMainLvl = {}; mBBLvl = {}; mExt1 = {}; mExt2 = {}; mQ1 = {}; mQ2 = {}; mPh1 = {}; mPh2 = {}; mMon = {}; mMakeSm = {}; mDim = {};
+    reverb.prepare (sr); delayFx.prepare (sr);
+    for (int c = 0; c < kCh; ++c) { chHp[c].reset(); chLp[c].reset(); lastHp[c] = lastLp[c] = -1.0f; }
+    mMainLvl = {}; mBBLvl = {}; mExt1 = {}; mExt2 = {}; mQ1 = {}; mQ2 = {}; mMon = {}; mMakeSm = {}; mDim = {};
     for (auto& b : inCopy) b.setSize (2, maxBlock, false, true, false);
     outScratch.setSize (2, maxBlock, false, true, false);
     recvDelay = juce::jmax (512, 2 * maxBlock);
@@ -229,9 +229,9 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
     }
     buffer.clear();
-    float* o[7][2] {};   // main, busB, cue1, cue2, monitor, ph1, ph2
-    bool oOn[7] {};
-    for (int b = 0; b < 7 && b < getBusCount (false); ++b)
+    float* o[3][2] {};   // main, busB, monitor
+    bool oOn[3] {};
+    for (int b = 0; b < 3 && b < getBusCount (false); ++b)
         if (getBus (false, b)->isEnabled())
         {
             auto ob = getBusBuffer (buffer, false, b);
@@ -261,9 +261,24 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     bool pflAny = false; for (bool p : pfl) pflAny = pflAny || p;
     pflActive.store (pflAny);
     const int monSel = juce::jlimit (0, 3, (int) std::lround (mv (monSrc)));
-    const bool cue1ToMain = mv (cue1Main) > 0.5f, cue2ToMain = mv (cue2Main) > 0.5f;
     const bool ext1ToMain = mv (ext1Main) > 0.5f, ext2ToMain = mv (ext2Main) > 0.5f;
-    const bool ph1a = mv (ph1C1) > 0.5f, ph1b = mv (ph1C2) > 0.5f, ph2a = mv (ph2C1) > 0.5f, ph2b = mv (ph2C2) > 0.5f;
+    // filtros por canal (solo se recalculan cuando cambia la perilla)
+    for (int c = 0; c < kCh; ++c)
+    {
+        const float hf = cv (c, cHpfF), lf = cv (c, cLpfF);
+        if (hf != lastHp[c]) { lastHp[c] = hf; if (hf > 21.0f) chHp[c].highPass2 (sampleRate, hf, 0.7071); else chHp[c].setIdentity(); }
+        if (lf != lastLp[c]) { lastLp[c] = lf; if (lf < 19900.0f) chLp[c].lowPass2 (sampleRate, lf, 0.7071); else chLp[c].setIdentity(); }
+    }
+    // efectos: reverb plate (decay en s) y delay a 1/4 de nota segun el tempo del proyecto
+    reverb.setDecay (mv (revDecay));
+    delayFx.setFeedback (mv (dlyFb) * 0.01f);
+    {
+        double bpm = 120.0;
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+                if (auto b = pos->getBpm()) if (*b > 20.0) bpm = *b;
+        delayFx.setTime ((float) (60.0 / bpm));
+    }
     const bool bbMuted = mv (bbMute) > 0.5f, dimOn = mv (monDim) > 0.5f, cutOn = mv (monCut) > 0.5f, monoOn = mv (monMono) > 0.5f;
 
     float chPk[kCh][2] {}, mainPk[2] {}, monPk[2] {}, bbPk[2] {}, grPk[kMic] {}, gGrPk = 0.0f;
@@ -290,6 +305,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             const float g = chGain[c].step (bs::dbToGain (cv (c, cGain) + st.trimTol));
             if (mic) { x[0] *= g * (cv (c, cPhase) > 0.5f ? -1.0f : 1.0f); }
             else     { x[0] *= g; x[1] *= g; if (cv (c, cMono) > 0.5f) { const float m = 0.5f * (x[0] + x[1]); x[0] = x[1] = m; } }
+            for (int k = 0; k < (mic ? 1 : 2); ++k) x[k] = chLp[c].process (k, chHp[c].process (k, x[k]));
 
             const float gr = st.process (x, mic && cv (c, cHpf) > 0.5f, cv (c, cEqIn) > 0.5f, cv (c, cCin) > 0.5f, mic,
                                          cv (c, cThr), slopeCh, atkC[c], relC[c]);
@@ -300,30 +316,21 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             if (mic) { float pL, pR; panGains (chPan[c].step (cv (c, cPan)), pL, pR); pl = x[0] * pL; pr = x[0] * pR; }
             else
             {
-                const float bal = chBal[c].step (cv (c, cBal));
-                pl = x[0] * (bal > 0.0f ? 1.0f - bal : 1.0f); pr = x[1] * (bal < 0.0f ? 1.0f + bal : 1.0f);
+                // cada lado se panea por separado (como el panner estereo de Pro Tools): L en panl, R en panr
+                float aL, aR, bL, bR;
+                panGains (chPanL[c].step (cv (c, cPanL)), aL, aR);
+                panGains (chPanR[c].step (cv (c, cPanR)), bL, bR);
+                pl = x[0] * aL + x[1] * bL; pr = x[0] * aR + x[1] * bR;
             }
             const bool muted = cv (c, cMute) > 0.5f;
             const float fad = chFader[c].step ((muted || cv (c, cLvl) <= -79.5f) ? 0.0f : bs::dbToGain (cv (c, cLvl) + st.outTol));
             const float ql = pl * fad, qr = pr * fad;   // post-fader
 
             if (pfl[c]) { pflL += pl; pflR += pr; }
-            // envios ST CUE
-            for (int q = 0; q < 2; ++q)
+            // envios a los efectos (post-fader): 1 = reverb plate, 2 = delay 1/4
             {
-                const CP on = q == 0 ? cQ1On : cQ2On, post = q == 0 ? cQ1Post : cQ2Post, pn = q == 0 ? cQ1Pan : cQ2Pan, lv = q == 0 ? cQ1Lvl : cQ2Lvl;
-                const float lvl = (q == 0 ? chQ1[c] : chQ2[c]).step (cv (c, on) > 0.5f ? dbOrOff (cv (c, lv)) : 0.0f);
-                if (lvl < 1.0e-6f) continue;
-                const bool po = cv (c, post) > 0.5f;
-                float sl = po ? ql : pl, sr = po ? qr : pr;
-                if (mic)
-                {
-                    // en canales mic cada envio tiene su propio PAN (sobre la senal mono)
-                    float cl, cr; panGains (cv (c, pn), cl, cr);
-                    const float m = x[0] * (po ? fad : 1.0f);
-                    sl = m * cl; sr = m * cr;
-                }
-                if (q == 0) { c1L += sl * lvl; c1R += sr * lvl; } else { c2L += sl * lvl; c2R += sr * lvl; }
+                const float rs = chQ1[c].step (dbOrOff (cv (c, cQ1Lvl))), ds = chQ2[c].step (dbOrOff (cv (c, cQ2Lvl)));
+                c1L += ql * rs; c1R += qr * rs; c2L += ql * ds; c2R += qr * ds;
             }
             mainL += ql; mainR += qr;
             if (cv (c, cBB) > 0.5f) { bbL += ql; bbR += qr; }
@@ -337,11 +344,12 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (inChans[8] > 0) { x1L = inCopy[8].getReadPointer (0)[i] * e1; x1R = inCopy[8].getReadPointer (1)[i] * e1; }
         if (inChans[9] > 0) { x2L = inCopy[9].getReadPointer (0)[i] * e2; x2R = inCopy[9].getReadPointer (1)[i] * e2; }
         const float q1m = mQ1.step (dbOrOff (mv (q1Master))), q2m = mQ2.step (dbOrOff (mv (q2Master)));
-        const float cue1L = c1L * q1m, cue1R = c1R * q1m, cue2L = c2L * q2m, cue2R = c2R * q2m;
+        float rvL, rvR, dlL, dlR;
+        reverb.process (c1L, c1R, rvL, rvR);
+        delayFx.process (c2L, c2R, dlL, dlR);
         if (ext1ToMain) { mainL += x1L; mainR += x1R; }
         if (ext2ToMain) { mainL += x2L; mainR += x2R; }
-        if (cue1ToMain) { mainL += cue1L; mainR += cue1R; }
-        if (cue2ToMain) { mainL += cue2L; mainR += cue2R; }
+        mainL += rvL * q1m + dlL * q2m; mainR += rvR * q1m + dlR * q2m;
 
         float m2[2] { mainL, mainR };
         if (gIn)
@@ -373,18 +381,13 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         mL *= mg; mR *= mg;
         monPk[0] = juce::jmax (monPk[0], std::abs (mL)); monPk[1] = juce::jmax (monPk[1], std::abs (mR));
 
-        const float p1 = mPh1.step (dbOrOff (mv (ph1Lvl))), p2 = mPh2.step (dbOrOff (mv (ph2Lvl)));
-        const float ph1L = ((ph1a ? cue1L : 0.0f) + (ph1b ? cue2L : 0.0f)) * p1, ph1R = ((ph1a ? cue1R : 0.0f) + (ph1b ? cue2R : 0.0f)) * p1;
-        const float ph2L = ((ph2a ? cue1L : 0.0f) + (ph2b ? cue2L : 0.0f)) * p2, ph2R = ((ph2a ? cue1R : 0.0f) + (ph2b ? cue2R : 0.0f)) * p2;
-
         auto put = [&] (int b, float l, float r)
         {
             if (! oOn[b]) return;
             o[b][0][i] = l;
             if (o[b][1] != nullptr) o[b][1][i] = r; else o[b][0][i] = 0.5f * (l + r);
         };
-        put (0, m2[0], m2[1]); put (1, busBL, busBR); put (2, cue1L, cue1R); put (3, cue2L, cue2R);
-        put (4, mL, mR); put (5, ph1L, ph1R); put (6, ph2L, ph2R);
+        put (0, m2[0], m2[1]); put (1, busBL, busBR); put (2, mL, mR);
     }
 
     auto bump = [] (std::atomic<float>& a, float val) { float c = a.load(); while (val > c && ! a.compare_exchange_weak (c, val)) {} };
