@@ -19,7 +19,7 @@ public:
     enum CP { cGain, cPhase, cHpf, cMono, cPanL, cPanR, cPan, cHpfF, cLpfF, cQ1Lvl, cQ2Lvl,
               cEqIn, cHfG, cHfBell, cMfG, cLfG, cLfBell, cLf200, cCin, cThr, cFast, cLvl, cMute, cBB, cPfl, cCount };
     enum MP { mThr, mAuto, mMake, mIn, mLvl, bbLvl, bbMute, ext1Lvl, ext2Lvl, ext1Main, ext2Main,
-              q1Master, q2Master, revDecay, dlyFb, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, mCount };
+              revLen, dlyFb, dlyDiv, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, mCount };
 
     BigSixAudioProcessor();
     ~BigSixAudioProcessor() override = default;
@@ -74,7 +74,7 @@ private:
     d4k::Biquad chHp[kCh], chLp[kCh];
     float lastHp[kCh] {}, lastLp[kCh] {};
     bs::Smooth chGain[kCh], chFader[kCh], chPan[kCh], chQ1[kCh], chQ2[kCh], chPanL[kCh], chPanR[kCh];
-    bs::Smooth mMainLvl, mBBLvl, mExt1, mExt2, mQ1, mQ2, mMon, mMakeSm, mDim;
+    bs::Smooth mMainLvl, mBBLvl, mExt1, mExt2, mMon, mMakeSm, mDim;
     // copia privada de las entradas (las salidas del host se solapan con ellas)
     std::array<juce::AudioBuffer<float>, 10> inCopy;
     std::array<int, 10> inChans {};

@@ -28,7 +28,7 @@ class D4kLookAndFeel : public juce::LookAndFeel_V4
 public:
     static constexpr float startAngle = juce::MathConstants<float>::pi * 1.25f;
     static constexpr float endAngle   = juce::MathConstants<float>::pi * 2.75f;
-    static constexpr int faderThumbHalf = 36;
+    static constexpr int faderThumbHalf = 33;
 
     static void paintKnob (juce::Graphics& g, juce::Point<float> centre, float radius, float proportion, juce::Colour cap);
 
@@ -93,6 +93,7 @@ private:
     void addKnob (const juce::String& id, const juce::String& title, const juce::String& unit, juce::Colour cap, double reset,
                   std::vector<std::pair<double, juce::String>> marks, float cx, float cy, float R);
     D4kButton& addToggle (const juce::String& id, const juce::String& text, int x, int y, int w, int h, float fontSize = 0.0f);
+    void addChoice (const juce::String& id, const std::vector<juce::String>& labels, int x, int y, int w, int h, int dx, int dy, float fs);
     void addRadio (int value, const juce::String& text, int x, int y, int w, int h);
     void addFader (const juce::String& id, int x, int y, int w, int h);
     void layoutStrip (int c, int x, int w);
@@ -118,6 +119,8 @@ private:
     std::vector<std::pair<juce::String, int>> radios;        // boton -> valor de mon_src
     std::unique_ptr<juce::ParameterAttachment> monAtt;
     std::vector<D4kButton*> radioButtons;
+    std::vector<std::unique_ptr<D4kButton>> choiceBtns;
+    std::vector<std::unique_ptr<juce::ParameterAttachment>> choiceAtts;
 
     juce::Image texture;
     float lvl[BigSixAudioProcessor::kCh][2], hold[BigSixAudioProcessor::kCh][2], mainLvl[2], mainHold[2], monLvl[2], monHold[2], bbLvl[2];

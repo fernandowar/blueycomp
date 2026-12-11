@@ -92,9 +92,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BigSixAudioProcessor::create
     sw ("bb_mute", "Bus B Mute", false);
     lvlKnob ("ext1_lvl", "Ext 1 Level", 20.0f, 0.0f); lvlKnob ("ext2_lvl", "Ext 2 Level", 20.0f, 0.0f);
     sw ("ext1_main", "Ext 1 To Main", false); sw ("ext2_main", "Ext 2 To Main", false);
-    lvlKnob ("q1_master", "Reverb Return", 10.0f, 0.0f); lvlKnob ("q2_master", "Delay Return", 10.0f, 0.0f);
-    flt ("rev_decay", "Reverb Decay", { 0.5f, 6.0f, 0.1f }, 2.0f);
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "rev_len", 1 }, "Reverb Time", juce::StringArray { "Short 0.7 s", "Medium 2.0 s" }, 1));
     flt ("dly_fb", "Delay Feedback", { 0.0f, 90.0f, 1.0f }, 35.0f);
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "dly_div", 1 }, "Delay Time", juce::StringArray { "1/4", "1/8", "1/32" }, 0));
     l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "mon_src", 1 }, "Monitor Source", juce::StringArray { "Main", "Bus B", "Ext 1", "Ext 2" }, 0));
     lvlKnob ("mon_lvl", "Monitor Level", 10.0f, 0.0f);
     sw ("mon_dim", "Dim", false);
@@ -123,7 +123,7 @@ BigSixAudioProcessor::BigSixAudioProcessor()
         for (int p = 0; p < cCount; ++p)
             cprm[c][p] = apvts.getRawParameterValue (cid (c, cn[p]));   // nullptr si ese canal no tiene el parametro
     static const char* mn[mCount] = { "g_thr", "g_auto", "g_make", "g_in", "m_lvl", "bb_lvl", "bb_mute", "ext1_lvl", "ext2_lvl", "ext1_main", "ext2_main",
-                                      "q1_master", "q2_master", "rev_decay", "dly_fb", "mon_src", "mon_lvl", "mon_dim", "mon_dimlvl", "mon_cut", "mon_mono" };
+                                      "rev_len", "dly_fb", "dly_div", "mon_src", "mon_lvl", "mon_dim", "mon_dimlvl", "mon_cut", "mon_mono" };
     for (int p = 0; p < mCount; ++p) mprm[p] = apvts.getRawParameterValue (mn[p]);
     for (auto& a : chPeak) { a[0] = 0.0f; a[1] = 0.0f; }
     for (auto& a : chDyn) { a[0] = a[1] = a[2] = 1.0f; }
@@ -154,7 +154,7 @@ void BigSixAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     gcomp.prepare (sr);
     reverb.prepare (sr); delayFx.prepare (sr);
     for (int c = 0; c < kCh; ++c) { chHp[c].reset(); chLp[c].reset(); lastHp[c] = lastLp[c] = -1.0f; }
-    mMainLvl = {}; mBBLvl = {}; mExt1 = {}; mExt2 = {}; mQ1 = {}; mQ2 = {}; mMon = {}; mMakeSm = {}; mDim = {};
+    mMainLvl = {}; mBBLvl = {}; mExt1 = {}; mExt2 = {}; mMon = {}; mMakeSm = {}; mDim = {};
     for (auto& b : inCopy) b.setSize (2, maxBlock, false, true, false);
     outScratch.setSize (2, maxBlock, false, true, false);
     recvDelay = juce::jmax (512, 2 * maxBlock);
@@ -270,14 +270,15 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (lf != lastLp[c]) { lastLp[c] = lf; if (lf < 19900.0f) chLp[c].lowPass2 (sampleRate, lf, 0.7071); else chLp[c].setIdentity(); }
     }
     // efectos: reverb plate (decay en s) y delay a 1/4 de nota segun el tempo del proyecto
-    reverb.setDecay (mv (revDecay));
+    reverb.setDecay (mv (revLen) < 0.5f ? 0.6f : 2.0f);
     delayFx.setFeedback (mv (dlyFb) * 0.01f);
     {
         double bpm = 120.0;
         if (auto* ph = getPlayHead())
             if (auto pos = ph->getPosition())
                 if (auto b = pos->getBpm()) if (*b > 20.0) bpm = *b;
-        delayFx.setTime ((float) (60.0 / bpm));
+        static const double divs[3] = { 1.0, 0.5, 0.125 };   // 1/4, 1/8, 1/32 (en negras)
+        delayFx.setTime ((float) (60.0 / bpm * divs[juce::jlimit (0, 2, (int) std::lround (mv (dlyDiv)))]));
     }
     const bool bbMuted = mv (bbMute) > 0.5f, dimOn = mv (monDim) > 0.5f, cutOn = mv (monCut) > 0.5f, monoOn = mv (monMono) > 0.5f;
 
@@ -343,7 +344,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         float x1L = 0, x1R = 0, x2L = 0, x2R = 0;
         if (inChans[8] > 0) { x1L = inCopy[8].getReadPointer (0)[i] * e1; x1R = inCopy[8].getReadPointer (1)[i] * e1; }
         if (inChans[9] > 0) { x2L = inCopy[9].getReadPointer (0)[i] * e2; x2R = inCopy[9].getReadPointer (1)[i] * e2; }
-        const float q1m = mQ1.step (dbOrOff (mv (q1Master))), q2m = mQ2.step (dbOrOff (mv (q2Master)));
+        const float q1m = 1.0f, q2m = 1.0f;   // retornos fijos: todo se controla desde los envios de cada canal
         float rvL, rvR, dlL, dlR;
         reverb.process (c1L, c1R, rvL, rvR);
         delayFx.process (c2L, c2R, dlL, dlR);
