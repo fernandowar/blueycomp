@@ -502,7 +502,15 @@ namespace { juce::Rectangle<int> sizeBtn (int i) { return { kW - 262 + i * 42, 8
 
 void BigSixAudioProcessorEditor::applySize (int idx)
 {
-    static const float sc[3] = { 1.15f, 1.4f, 1.7f };
+    // Ajuste automatico a la pantalla: L = ocupa todo el alto disponible, M/S un poco menos
+    float fit = 0.62f;
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        auto a = d->userArea;
+        fit = juce::jmin ((a.getHeight() - 130) / (float) kH, (a.getWidth() - 20) / (float) kW);
+    }
+    fit = juce::jlimit (0.30f, 1.0f, fit);
+    const float sc[3] = { fit * 0.74f / 0.80f, fit * 0.87f / 0.80f, fit * 1.0f / 0.80f };
     sizeIdx = idx;
     processor.apvts.state.setProperty ("uiSize", idx, nullptr);
     setScaleFactor (sc[idx]);
