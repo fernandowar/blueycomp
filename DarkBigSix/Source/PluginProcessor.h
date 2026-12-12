@@ -5,6 +5,7 @@
 #include <array>
 #include "ConsoleDsp.h"
 #include "Fx.h"
+#include "Loudness.h"
 #include "SharedBus.h"
 
 // Dark Big Six: consola completa estilo SSL Big Six (SuperAnalogue). 4 canales mic/linea (mono) + 4 canales estereo,
@@ -47,13 +48,21 @@ public:
 
     static juce::String cid (int ch, const char* name) { return "c" + juce::String (ch + 1) + "_" + name; }
     static bool isMic (int ch) { return ch < kMic; }
-    // nombres de las pistas que estan enviando audio a esta entrada (0..7 canales, 8/9 EXT)
+    // nombres de las pistas que estan enviando audio a esta entrada (0..15 canales, 16/17 EXT)
     juce::String senderNames (int target) const;
 
     // medidores: pico lineal acumulado desde la ultima lectura de la interfaz
     std::atomic<float> chPeak[kCh][2], mainPeak[2], monPeak[2], busBPeak[2];
-    std::atomic<float> chGr[kMic], gGr { 0.0f };
+    std::atomic<float> chGr[kCh], gGr { 0.0f };
     std::atomic<bool> pflActive { false };
+    // loudness del bus Main (LUFS / dBTP); loudReset lo pone en cero la interfaz
+    std::atomic<float> lufsM { -200.0f }, lufsS { -200.0f }, lufsI { -200.0f }, tpkMax { -200.0f };
+    std::atomic<bool> loudReset { false };
+    // goniometro / correlacion de fase del bus Main
+    static constexpr int kGonio = 4096;
+    float gonio[2][kGonio] {};
+    std::atomic<int> gonioPos { 0 };
+    std::atomic<float> phaseCorr { 0.0f };
     std::atomic<float> chDyn[kCh][3];
 
 private:
@@ -71,13 +80,16 @@ private:
     // suavizados
     bsfx::PlateReverb reverb;
     bsfx::PingPongDelay delayFx;
+    bsl::LoudMeter loud;
+    int gonioWr = 0;
+    double cLR = 0.0, cLL = 0.0, cRR = 0.0;
     d4k::Biquad chHp[kCh], chLp[kCh];
     float lastHp[kCh] {}, lastLp[kCh] {};
     bs::Smooth chGain[kCh], chFader[kCh], chPan[kCh], chQ1[kCh], chQ2[kCh], chPanL[kCh], chPanR[kCh];
     bs::Smooth mMainLvl, mBBLvl, mExt1, mExt2, mMon, mMakeSm, mDim;
     // copia privada de las entradas (las salidas del host se solapan con ellas)
-    std::array<juce::AudioBuffer<float>, 10> inCopy;
-    std::array<int, 10> inChans {};
+    std::array<juce::AudioBuffer<float>, bs::kIn> inCopy;
+    std::array<int, bs::kIn> inChans {};
     int blockTick = 0;
     int recvDelay = 1024;
     std::array<bool, 32> primed {};

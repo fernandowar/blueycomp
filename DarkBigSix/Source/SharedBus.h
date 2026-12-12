@@ -17,7 +17,7 @@ struct Slot
 {
     std::atomic<uint64_t> owner;           // 0 = libre
     std::atomic<int64_t> beatMs;           // ultimo latido del envio (ms)
-    std::atomic<int32_t> target;           // 0 = apagado, 1..10 = destino
+    std::atomic<int32_t> target;           // 0 = apagado, 1..18 = destino
     char name[32];                         // nombre de la pista (UTF-8)
     std::atomic<uint64_t> wr, rd;          // indices absolutos (escribe el envio / lee la consola)
     float data[2][kRing];

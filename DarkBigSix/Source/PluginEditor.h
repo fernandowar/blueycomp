@@ -125,7 +125,12 @@ private:
     juce::Image texture;
     float lvl[BigSixAudioProcessor::kCh][2], hold[BigSixAudioProcessor::kCh][2], mainLvl[2], mainHold[2], monLvl[2], monHold[2], bbLvl[2];
     int holdAge[BigSixAudioProcessor::kCh + 3][2] {};
-    float grS[BigSixAudioProcessor::kMic] {}, gGrS = 0.0f;
+    float grS[BigSixAudioProcessor::kCh] {}, gGrS = 0.0f;
+    int loudMode = 1, gonioRd = 0;
+    float peakHoldDb = -100.0f;
+    float corrS = 0.0f;
+    juce::Image gonioImg;
+    float lufsMS = -200.0f, lufsSS = -200.0f, lufsIS = -200.0f, tpS = -200.0f;
     std::vector<juce::Rectangle<int>> meterRects;
     juce::String senderNames[BigSixAudioProcessor::kCh];
 

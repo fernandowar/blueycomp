@@ -101,7 +101,7 @@ void SendAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals nd;
     const int N = buffer.getNumSamples(), nc = buffer.getNumChannels();
     if (N == 0 || nc == 0) return;
-    const int target = juce::jlimit (0, 10, (int) std::lround (targetPrm->load()));
+    const int target = juce::jlimit (0, 18, (int) std::lround (targetPrm->load()));
 
     if (target == 0)
     {

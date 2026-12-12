@@ -12,7 +12,13 @@ class SendAudioProcessor : public juce::AudioProcessor,
 public:
     static const juce::StringArray& targetNames()
     {
-        static const juce::StringArray n { "OFF", "CH 1", "CH 2", "CH 3", "CH 4", "ST 5/6", "ST 7/8", "ST 9/10", "ST 11/12", "EXT 1", "EXT 2" };
+        static const juce::StringArray n = []
+        {
+            juce::StringArray a { "OFF" };
+            for (int i = 1; i <= 16; ++i) a.add ("CH " + juce::String (i));
+            a.add ("EXT 1"); a.add ("EXT 2");
+            return a;
+        }();
         return n;
     }
 

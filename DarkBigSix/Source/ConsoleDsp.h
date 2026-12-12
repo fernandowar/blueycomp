@@ -7,7 +7,7 @@
 
 namespace bs
 {
-constexpr int kMic = 4, kStereo = 4, kCh = 8;
+constexpr int kMic = 0, kStereo = 16, kCh = 16, kIn = kCh + 2;   // 16 canales estereo iguales + EXT 1/2
 
 inline float dbToGain (float db) { return std::pow (10.0f, db / 20.0f); }
 inline float gainToDb (float g) { return 20.0f * std::log10 (std::max (g, 1.0e-6f)); }

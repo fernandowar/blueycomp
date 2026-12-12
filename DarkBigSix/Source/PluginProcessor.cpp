@@ -68,11 +68,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout BigSixAudioProcessor::create
         flt (cid (c, "hfg"), n + "HF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
         flt (cid (c, "mfg"), n + "MF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
         flt (cid (c, "lfg"), n + "LF Gain", { -15.0f, 15.0f, 0.1f }, 0.0f);
-        if (mic) { sw (cid (c, "hfbell"), n + "HF Bell", false); sw (cid (c, "lfbell"), n + "LF Bell", false); sw (cid (c, "lf200"), n + "LF 200 Hz", false);
-                   sw (cid (c, "cin"), n + "Comp In", true);
-                   l.add (std::make_unique<F> (juce::ParameterID { cid (c, "thr"), 1 }, n + "Threshold", thr, 20.0f,
-                                               Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
-                   sw (cid (c, "fast"), n + "Fast", false); }
+        sw (cid (c, "hfbell"), n + "HF Bell", false); sw (cid (c, "lfbell"), n + "LF Bell", false); sw (cid (c, "lf200"), n + "LF 200 Hz", false);
+        sw (cid (c, "cin"), n + "Comp In", true);
+        l.add (std::make_unique<F> (juce::ParameterID { cid (c, "thr"), 1 }, n + "Threshold", thr, 20.0f,
+                                    Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return juce::String ((int) std::lround (x)); })));
+        sw (cid (c, "fast"), n + "Fast", false);
         l.add (std::make_unique<F> (juce::ParameterID { cid (c, "lvl"), 1 }, n + "Fader", faderRange(), 0.0f,
                                     Attr().withLabel ("dB").withStringFromValueFunction ([] (float x, int) { return infText (x, 0); })));
         sw (cid (c, "mute"), n + "Mute", false);
@@ -108,8 +108,9 @@ BigSixAudioProcessor::BigSixAudioProcessor()
       {
           BusesProperties p;
           p = p.withInput ("Ch 1", juce::AudioChannelSet::stereo(), true);
-          const char* in[] = { "Ch 2", "Ch 3", "Ch 4", "St 5/6", "St 7/8", "St 9/10", "St 11/12", "Ext 1", "Ext 2" };
-          for (auto* n : in) p = p.withInput (n, juce::AudioChannelSet::stereo(), false);
+          for (int i = 2; i <= 16; ++i) p = p.withInput ("Ch " + juce::String (i), juce::AudioChannelSet::stereo(), false);
+          p = p.withInput ("Ext 1", juce::AudioChannelSet::stereo(), false);
+          p = p.withInput ("Ext 2", juce::AudioChannelSet::stereo(), false);
           p = p.withOutput ("Main", juce::AudioChannelSet::stereo(), true);
           const char* out[] = { "Bus B", "Monitor" };
           for (auto* n : out) p = p.withOutput (n, juce::AudioChannelSet::stereo(), false);
@@ -136,7 +137,7 @@ bool BigSixAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
     auto okSet = [] (const juce::AudioChannelSet& s, bool allowMono)
     { return s.isDisabled() || s == juce::AudioChannelSet::stereo() || (allowMono && s == juce::AudioChannelSet::mono()); };
     const int nIn = layouts.inputBuses.size(), nOut = layouts.outputBuses.size();
-    for (int i = 0; i < nIn; ++i) if (! okSet (layouts.getChannelSet (true, i), i == 0 || (i < kMic) || i >= 8)) return false;
+    for (int i = 0; i < nIn; ++i) if (! okSet (layouts.getChannelSet (true, i), true)) return false;
     for (int i = 1; i < nOut; ++i) if (! okSet (layouts.getChannelSet (false, i), false)) return false;
     return layouts.getChannelSet (false, 0) == juce::AudioChannelSet::stereo() || layouts.getChannelSet (false, 0) == juce::AudioChannelSet::mono();
 }
@@ -152,7 +153,7 @@ void BigSixAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
         chGain[c] = {}; chFader[c] = {}; chPan[c] = {}; chQ1[c] = {}; chQ2[c] = {}; chPanL[c] = {}; chPanR[c] = {};
     }
     gcomp.prepare (sr);
-    reverb.prepare (sr); delayFx.prepare (sr);
+    reverb.prepare (sr); delayFx.prepare (sr); loud.prepare (sr);
     for (int c = 0; c < kCh; ++c) { chHp[c].reset(); chLp[c].reset(); lastHp[c] = lastLp[c] = -1.0f; }
     mMainLvl = {}; mBBLvl = {}; mExt1 = {}; mExt2 = {}; mMon = {}; mMakeSm = {}; mDim = {};
     for (auto& b : inCopy) b.setSize (2, maxBlock, false, true, false);
@@ -184,8 +185,8 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
 
     // 1) copiar las entradas: las salidas del host comparten los mismos canales
-    const int nIn = juce::jmin (getBusCount (true), 10);
-    for (int b = 0; b < 10; ++b)
+    const int nIn = juce::jmin (getBusCount (true), bs::kIn);
+    for (int b = 0; b < bs::kIn; ++b)
     {
         inChans[(size_t) b] = 0;
         if (b >= nIn || ! getBus (true, b)->isEnabled()) continue;
@@ -205,7 +206,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             {
                 auto* sl = bus.slot (si);
                 const int t = sl->target.load() - 1;
-                if (sl->owner.load() == 0 || t < 0 || t >= 10 || now - sl->beatMs.load() > 60000) { primed[(size_t) si] = false; continue; }
+                if (sl->owner.load() == 0 || t < 0 || t >= bs::kIn || now - sl->beatMs.load() > 60000) { primed[(size_t) si] = false; continue; }
                 const uint64_t wr = sl->wr.load (std::memory_order_acquire);
                 uint64_t rd = sl->rd.load();
                 const uint64_t avail = wr - rd;
@@ -228,6 +229,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             }
         }
     }
+    if (loudReset.exchange (false)) loud.resetIntegrated();
     buffer.clear();
     float* o[3][2] {};   // main, busB, monitor
     bool oOn[3] {};
@@ -282,7 +284,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
     const bool bbMuted = mv (bbMute) > 0.5f, dimOn = mv (monDim) > 0.5f, cutOn = mv (monCut) > 0.5f, monoOn = mv (monMono) > 0.5f;
 
-    float chPk[kCh][2] {}, mainPk[2] {}, monPk[2] {}, bbPk[2] {}, grPk[kMic] {}, gGrPk = 0.0f;
+    float chPk[kCh][2] {}, mainPk[2] {}, monPk[2] {}, bbPk[2] {}, grPk[kCh] {}, gGrPk = 0.0f;
 
     for (int i = 0; i < N; ++i)
     {
@@ -308,9 +310,9 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             else     { x[0] *= g; x[1] *= g; if (cv (c, cMono) > 0.5f) { const float m = 0.5f * (x[0] + x[1]); x[0] = x[1] = m; } }
             for (int k = 0; k < (mic ? 1 : 2); ++k) x[k] = chLp[c].process (k, chHp[c].process (k, x[k]));
 
-            const float gr = st.process (x, mic && cv (c, cHpf) > 0.5f, cv (c, cEqIn) > 0.5f, cv (c, cCin) > 0.5f, mic,
+            const float gr = st.process (x, mic && cv (c, cHpf) > 0.5f, cv (c, cEqIn) > 0.5f, cv (c, cCin) > 0.5f, true,
                                          cv (c, cThr), slopeCh, atkC[c], relC[c]);
-            if (mic) grPk[c] = juce::jmax (grPk[c], gr);
+            grPk[c] = juce::jmax (grPk[c], gr);
 
             // estereo-izar la senal pre-fader (pre = despues de EQ y compresor)
             float pl, pr;
@@ -342,8 +344,8 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         // ---- master ----
         const float e1 = mExt1.step (dbOrOff (mv (ext1Lvl))), e2 = mExt2.step (dbOrOff (mv (ext2Lvl)));
         float x1L = 0, x1R = 0, x2L = 0, x2R = 0;
-        if (inChans[8] > 0) { x1L = inCopy[8].getReadPointer (0)[i] * e1; x1R = inCopy[8].getReadPointer (1)[i] * e1; }
-        if (inChans[9] > 0) { x2L = inCopy[9].getReadPointer (0)[i] * e2; x2R = inCopy[9].getReadPointer (1)[i] * e2; }
+        if (inChans[kCh] > 0) { x1L = inCopy[kCh].getReadPointer (0)[i] * e1; x1R = inCopy[kCh].getReadPointer (1)[i] * e1; }
+        if (inChans[kCh + 1] > 0) { x2L = inCopy[kCh + 1].getReadPointer (0)[i] * e2; x2R = inCopy[kCh + 1].getReadPointer (1)[i] * e2; }
         const float q1m = 1.0f, q2m = 1.0f;   // retornos fijos: todo se controla desde los envios de cada canal
         float rvL, rvR, dlL, dlR;
         reverb.process (c1L, c1R, rvL, rvR);
@@ -361,6 +363,12 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
         const float ml = mMainLvl.step (dbOrOff (mv (mLvl)));
         m2[0] *= ml; m2[1] *= ml;
+        {
+            const int gp = gonioWr;
+            gonio[0][gp] = m2[0]; gonio[1][gp] = m2[1];
+            gonioWr = (gp + 1) & (kGonio - 1);
+            cLR += 0.0004 * ((double) m2[0] * m2[1] - cLR); cLL += 0.0004 * ((double) m2[0] * m2[0] - cLL); cRR += 0.0004 * ((double) m2[1] * m2[1] - cRR);
+        }
         mainPk[0] = juce::jmax (mainPk[0], std::abs (m2[0])); mainPk[1] = juce::jmax (mainPk[1], std::abs (m2[1]));
 
         const float bbl = (bbMuted ? 0.0f : mBBLvl.step (dbOrOff (mv (bbLvl)))) ;
@@ -398,8 +406,11 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         for (int b = 0; b < 3; ++b) chDyn[c][b].store (strips[(size_t) c].dynScale[b]);
     }
     for (int k = 0; k < 2; ++k) { bump (mainPeak[k], mainPk[k]); bump (monPeak[k], monPk[k]); bump (busBPeak[k], bbPk[k]); }
-    for (int c = 0; c < kMic; ++c) chGr[c].store (grPk[c]);
+    for (int c = 0; c < kCh; ++c) chGr[c].store (grPk[c]);
     gGr.store (gGrPk);
+    gonioPos.store (gonioWr);
+    phaseCorr.store (cLL * cRR > 1.0e-14 ? (float) juce::jlimit (-1.0, 1.0, cLR / std::sqrt (cLL * cRR)) : 0.0f);
+    lufsM.store (loud.momentary); lufsS.store (loud.shortTerm); lufsI.store (loud.integrated); tpkMax.store (loud.truePeak);
 }
 
 juce::String BigSixAudioProcessor::senderNames (int target) const
