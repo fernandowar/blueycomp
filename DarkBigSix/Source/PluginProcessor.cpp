@@ -352,7 +352,8 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 auto sat = [&] (float v) { float u = juce::jlimit (-3.0f, 3.0f, v * satD[c]); return u * (27.0f + u * u) / (27.0f + 9.0f * u * u) * satInv[c]; };
                 pl = sat (pl); pr = sat (pr);
             }
-            const bool muted = cv (c, cMute) > 0.5f;
+            // SOLO en el lugar: con algun solo activo solo suenan los canales con solo (el solo pasa por encima del mute)
+            const bool muted = pflAny ? ! pfl[c] : cv (c, cMute) > 0.5f;
             const float fad = chFader[c].step ((muted || vcaOff || cv (c, cLvl) <= -79.5f) ? 0.0f : vcaG * bs::dbToGain (cv (c, cLvl) + st.outTol));
             const float ql = pl * fad, qr = pr * fad;   // post-fader
 

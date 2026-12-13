@@ -466,6 +466,8 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     buildTexture();
     setSize (kW, kH);
     for (auto* ch : getChildren()) ch->setTopLeftPosition (ch->getX(), ch->getY() - kShift);
+    // todo lo estatico (perillas, faders, botones) se guarda como imagen: si una region grande se repinta por culpa de los medidores, solo se copian imagenes
+    for (auto* ch : getChildren()) ch->setBufferedToImage (true);
     buildDyn();
     sizeIdx = juce::jlimit (0, 2, (int) processor.apvts.state.getProperty ("uiSize", 1));
     applySize (sizeIdx);
@@ -845,7 +847,10 @@ void BigSixAudioProcessorEditor::addMeter (juce::Rectangle<float> mr, const floa
                 g.setColour (juce::Colour (0xffffe2bd)); g.fillRect (x, y - 1.0f, bw, 2.0f);
             }
         }
-    }, [lv, hd] { return qdb (lv[0]) * 131 + qdb (lv[1]) * 17 + qdb (hd[0]) * 7 + qdb (hd[1]); },
+    }, [lv, hd, mr] {
+        auto seg = [] (float v) { return juce::jlimit (0, 22, (int) std::ceil ((v + 42.0f) / 45.0f * 22.0f - 0.5f)); };
+        auto hp = [mr] (float v) { return v <= -42.0f ? 0 : 1 + (int) ((juce::jlimit (-42.0f, 3.0f, v) + 42.0f) / 45.0f * mr.getHeight() / 1.5f); };
+        return ((seg (lv[0]) * 23 + seg (lv[1])) * 977 + hp (hd[0])) * 977 + hp (hd[1]); },
     [this, mr] (juce::Graphics& g) { drawBars (g, mr, 2, none, none); });
 }
 
@@ -862,7 +867,7 @@ void BigSixAudioProcessorEditor::buildDyn()
             const float th[5] = { 1.0f, 2.0f, 3.0f, 4.0f, 6.0f };
             const juce::Colour cols[5] = { juce::Colour (0xff3ddc6a), juce::Colour (0xff3ddc6a), juce::Colour (0xffffd23a), juce::Colour (0xffffd23a), juce::Colour (0xffff3a3a) };
             drawLeds (g, lr, 5, th, cols, grS[c]);
-        }, [this, c] { return (int) std::lround (grS[c] * 8.0f); });
+        }, [this, c] { return (int) std::lround (grS[c] * 3.0f); });
         addMeter ({ (float) (x + w - 34), (float) faderY + 10.0f, 20.0f, 310.0f }, lvl[c], hold[c]);
     }
     const float mx = (float) masterX, rx = (float) mainX;
@@ -873,7 +878,7 @@ void BigSixAudioProcessorEditor::buildDyn()
             const float th[5] = { 1.0f, 3.0f, 6.0f, 9.0f, 15.0f };
             const juce::Colour cols[5] = { juce::Colour (0xff3ddc6a), juce::Colour (0xff3ddc6a), juce::Colour (0xffffd23a), juce::Colour (0xffff9a2e), juce::Colour (0xffff3a3a) };
             drawLeds (g, lr, 5, th, cols, gGrS);
-        }, [this] { return (int) std::lround (gGrS * 8.0f); });
+        }, [this] { return (int) std::lround (gGrS * 3.0f); });
     }
     {
         addMeter ({ rx + 40.0f, 176.0f, 76.0f, 400.0f }, monLvl, monHold);
@@ -906,7 +911,7 @@ void BigSixAudioProcessorEditor::buildDyn()
             g.fillRect (bar.withWidth (bar.getWidth() * fr));
         }
     
-    }, [this] { return qdb (peakHoldDb) * 131 + (int) std::lround (juce::jmax (mainLvl[0], mainLvl[1]) * 3.0f) * 7 + (int) std::lround (juce::jmax (mainLvl[0], mainLvl[1], mainLvl[1]) * 3.0f); });
+    }, [this] { return qdb (peakHoldDb) * 131 + (int) std::lround (juce::jmax (mainLvl[0], mainLvl[1]) * 2.0f) * 7; });
     addDyn ({ masterX + 33, 990, 210, 236 }, [this, mx] (juce::Graphics& g)
     {
 
@@ -933,7 +938,7 @@ void BigSixAudioProcessorEditor::buildDyn()
         g.drawText ("PHASE", juce::Rectangle<float> (cx0 - 25.0f, cb.getBottom() + 2.0f, 50.0f, 11.0f), juce::Justification::centred, false);
         g.drawText ("+1", juce::Rectangle<float> (cb.getRight() - 20.0f, cb.getBottom() + 2.0f, 20.0f, 11.0f), juce::Justification::centredRight, false);
     
-    }, [this] { return gonioFrame; });
+    }, [this] { return gonioFrame >> 1; });   // el goniometro se refresca a la mitad de frecuencia
 }
 
 void BigSixAudioProcessorEditor::timerCallback()
