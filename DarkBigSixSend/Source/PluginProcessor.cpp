@@ -32,6 +32,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout SendAudioProcessor::createLa
     juce::AudioProcessorValueTreeState::ParameterLayout l;
     l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "target", 1 }, "Send To", targetNames(), 0));
     l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "thru", 1 }, "Thru", false));
+    {
+        juce::NormalisableRange<float> r (-80.0f, 12.0f, 0.1f);
+        r.setSkewForCentre (-12.0f);
+        l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "vol", 1 }, "Send Volume", r, 0.0f,
+               juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -79.5f ? juce::String (juce::CharPointer_UTF8 ("-\xe2\x88\x9e")) : juce::String (v, 1); })));
+        l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "pan", 1 }, "Send Pan", juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f));
+    }
     return l;
 }
 
@@ -43,7 +50,11 @@ SendAudioProcessor::SendAudioProcessor()
 {
     targetPrm = apvts.getRawParameterValue ("target");
     thruPrm = apvts.getRawParameterValue ("thru");
+    volPrm = apvts.getRawParameterValue ("vol");
+    panPrm = apvts.getRawParameterValue ("pan");
     token = (uint64_t) juce::Random::getSystemRandom().nextInt64() | 1ull;
+    namePoll.o = this;
+    namePoll.startTimer (1000);
 }
 
 void SendAudioProcessor::updateTrackProperties (const TrackProperties& props)
@@ -92,6 +103,7 @@ void SendAudioProcessor::refreshHostName()
 
 SendAudioProcessor::~SendAudioProcessor()
 {
+    namePoll.stopTimer();
     if (pslProvider != nullptr) { pslProvider->release(); pslProvider = nullptr; }
     if (slot != nullptr && slot->owner.load() == token) { slot->target.store (0); slot->owner.store (0); }
 }
@@ -108,12 +120,12 @@ void SendAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (slot != nullptr && slot->owner.load() == token) slot->target.store (0);
         return;   // apagado: la pista pasa tal cual
     }
-    if (slot == nullptr || slot->owner.load() != token) slot = dbs::Bus::get().claim (token);
+    if (slot == nullptr || slot->owner.load() != token) { slot = dbs::Bus::get().claim (token); nameDirty = true; }
     if (slot == nullptr) return;
 
     slot->target.store (target);
     if ((++beatCount & 7) == 0) slot->beatMs.store (juce::Time::currentTimeMillis());
-    if (nameDirty.exchange (false))
+    if (nameDirty.exchange (false) || (beatCount & 7) == 0)   // el nombre se reescribe seguido: nunca se pierde
     {
         const juce::String n = getTrackName();
         std::memset (slot->name, 0, sizeof (slot->name));
@@ -122,11 +134,24 @@ void SendAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     uint64_t wr = slot->wr.load (std::memory_order_relaxed);
     const float* l = buffer.getReadPointer (0);
     const float* r = buffer.getReadPointer (nc > 1 ? 1 : 0);
+    // volumen y pan del envio (el pan del DAW es post-plugin y no se puede leer: por eso va aqui)
+    float gL, gR;
+    {
+        const float v = volPrm->load(), p = panPrm->load();
+        const float gv = v <= -79.5f ? 0.0f : std::pow (10.0f, v / 20.0f);
+        if (nc == 1) { const float a = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi; gL = std::cos (a); gR = std::sin (a); }   // pista mono: pan de potencia constante
+        else         { gL = p > 0.0f ? std::cos (p * juce::MathConstants<float>::halfPi) : 1.0f; gR = p < 0.0f ? std::cos (-p * juce::MathConstants<float>::halfPi) : 1.0f; }   // estereo: balance
+        gL *= gv; gR *= gv;
+    }
+    const float dL = (gL - prevGL) / (float) N, dR = (gR - prevGR) / (float) N;
+    float cL = prevGL, cR = prevGR;
     for (int i = 0; i < N; ++i)
     {
+        cL += dL; cR += dR;
         const size_t idx = (size_t) ((wr + (uint64_t) i) & (uint64_t) (dbs::kRing - 1));
-        slot->data[0][idx] = l[i]; slot->data[1][idx] = r[i];
+        slot->data[0][idx] = l[i] * cL; slot->data[1][idx] = r[i] * cR;
     }
+    prevGL = gL; prevGR = gR;
     slot->wr.store (wr + (uint64_t) N, std::memory_order_release);
 
     if (thruPrm->load() < 0.5f) buffer.clear();   // la pista suena solo por la consola

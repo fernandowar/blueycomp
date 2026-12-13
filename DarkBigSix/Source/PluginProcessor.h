@@ -20,7 +20,7 @@ public:
     enum CP { cGain, cPhase, cHpf, cMono, cPanL, cPanR, cPan, cHpfF, cLpfF, cQ1Lvl, cQ2Lvl,
               cEqIn, cHfG, cHfBell, cMfG, cLfG, cLfBell, cLf200, cCin, cThr, cFast, cLvl, cMute, cBB, cPfl, cCount };
     enum MP { mThr, mAuto, mMake, mIn, mLvl, bbLvl, bbMute, ext1Lvl, ext2Lvl, ext1Main, ext2Main,
-              revLen, dlyFb, dlyDiv, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, mCount };
+              revLen, dlyFb, dlyDiv, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, vcaLvl, mCount };
 
     BigSixAudioProcessor();
     ~BigSixAudioProcessor() override = default;
@@ -81,6 +81,9 @@ private:
     bsfx::PlateReverb reverb;
     bsfx::PingPongDelay delayFx;
     bsl::LoudMeter loud;
+    int idleSamp[bs::kCh] {};
+    float pcPL[bs::kCh], pcPR[bs::kCh]; float pcAL[bs::kCh] {}, pcAR[bs::kCh] {}, pcBL[bs::kCh] {}, pcBR[bs::kCh] {};
+    struct PanInit { PanInit (float* a, float* b) { for (int i = 0; i < bs::kCh; ++i) a[i] = b[i] = 99.0f; } } panInit { pcPL, pcPR };
     int gonioWr = 0;
     double cLR = 0.0, cLL = 0.0, cRR = 0.0;
     d4k::Biquad chHp[kCh], chLp[kCh];

@@ -107,6 +107,7 @@ private:
     void drawFaderScale (juce::Graphics&, juce::Slider&);
     void drawTop (juce::Graphics&);
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void applySize (int idx);
     int sizeIdx = 1;
 
@@ -131,8 +132,19 @@ private:
     float corrS = 0.0f;
     juce::Image gonioImg;
     float lufsMS = -200.0f, lufsSS = -200.0f, lufsIS = -200.0f, tpS = -200.0f;
-    std::vector<juce::Rectangle<int>> meterRects;
-    juce::String senderNames[BigSixAudioProcessor::kCh];
+    struct DynView : juce::Component
+    {
+        DynView (const juce::Image* t, std::function<void (juce::Graphics&)> f, std::function<int()> s) : tex (t), fn (std::move (f)), sig (std::move (s)) { setOpaque (true); setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics& g) override;
+        void tick() { const int v = sig(); if (v != last) { last = v; repaint(); } }
+        const juce::Image* tex; std::function<void (juce::Graphics&)> fn; std::function<int()> sig; int last = 0x7fffffff;
+    };
+    std::vector<std::unique_ptr<DynView>> dyns;
+    void addDyn (juce::Rectangle<int> designRect, std::function<void (juce::Graphics&)> fn, std::function<int()> sig);
+    void buildDyn();
+    int gonioFrame = 0, gonioIdle = 0, nameTick = 0;
+    juce::String senderNames[BigSixAudioProcessor::kCh], nameOv[BigSixAudioProcessor::kCh];
+    std::unique_ptr<juce::TextEditor> nameEd;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BigSixAudioProcessorEditor)
 };

@@ -97,6 +97,12 @@ private:
     int beatCount = 0;
     std::atomic<float>* targetPrm = nullptr;
     std::atomic<float>* thruPrm = nullptr;
+    std::atomic<float>* volPrm = nullptr;
+    std::atomic<float>* panPrm = nullptr;
+    float prevGL = 1.0f, prevGR = 1.0f;
+    // lee el nombre de la pista en el hilo de mensajes (aunque la ventana este cerrada)
+    struct NamePoll : juce::Timer { SendAudioProcessor* o = nullptr; void timerCallback() override { if (o != nullptr) o->refreshHostName(); } };
+    NamePoll namePoll;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SendAudioProcessor)
 };
