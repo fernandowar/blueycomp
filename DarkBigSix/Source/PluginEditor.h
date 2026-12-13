@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "BigSixDsp.h"
 #include <vector>
+#include <juce_opengl/juce_opengl.h>
 
 //==============================================================================
 // Frontal estilo SSL Big Six (formato Dark 4K): EQ de 3 bandas a la izquierda, fader y medidores al centro,
@@ -146,6 +147,10 @@ private:
         juce::Image bg; juce::Point<int> origin; std::function<void (juce::Graphics&)> fn; std::function<int()> sig; int last = 0x7fffffff;
     };
     std::vector<std::unique_ptr<DynView>> dyns;
+    // modo GPU (opcional, se activa con el boton "GPU" de la barra inferior): dibuja la interfaz con OpenGL
+    juce::OpenGLContext gl; bool gpuOn = false; int gpuTick = 0;
+    static juce::File gpuDir();
+    void setGpu (bool on);
     juce::Image makeBg (juce::Rectangle<int> designRect, const std::function<void (juce::Graphics&)>& base);
     void addDyn (juce::Rectangle<int> designRect, std::function<void (juce::Graphics&)> fn, std::function<int()> sig, std::function<void (juce::Graphics&)> base = {});
     void addMeter (juce::Rectangle<float> mr, const float* lv, const float* hd);

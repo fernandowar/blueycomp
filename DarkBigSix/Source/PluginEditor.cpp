@@ -466,6 +466,15 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     buildTexture();
     setSize (kW, kH);
     for (auto* ch : getChildren()) ch->setTopLeftPosition (ch->getX(), ch->getY() - kShift);
+    // modo GPU: si la sesion anterior con GPU no duro 5 s (cierre o fallo), se desactiva solo
+    {
+        const auto pref = gpuDir().getChildFile ("bigsix_gpu_on"), chk = gpuDir().getChildFile ("bigsix_gpu_check");
+        if (pref.existsAsFile())
+        {
+            if (chk.existsAsFile()) { pref.deleteFile(); chk.deleteFile(); }
+            else { chk.create(); setGpu (true); }
+        }
+    }
     // todo lo estatico (perillas, faders, botones) se guarda como imagen: si una region grande se repinta por culpa de los medidores, solo se copian imagenes
     for (auto* ch : getChildren()) ch->setBufferedToImage (true);
     buildDyn();
@@ -474,8 +483,26 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     startTimerHz (30);
 }
 
+juce::File BigSixAudioProcessorEditor::gpuDir()
+{
+    auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("DarkShapeStudios");
+    d.createDirectory();
+    return d;
+}
+
+void BigSixAudioProcessorEditor::setGpu (bool on)
+{
+    if (on == gpuOn) return;
+    gpuOn = on;
+    if (on) { gl.setComponentPaintingEnabled (true); gl.setContinuousRepainting (false); gl.attachTo (*this); }
+    else gl.detach();
+    repaint();
+}
+
 BigSixAudioProcessorEditor::~BigSixAudioProcessorEditor()
 {
+    gl.detach();
+    gpuDir().getChildFile ("bigsix_gpu_check").deleteFile();
     for (auto& k : knobs) k->slider.setLookAndFeel (nullptr);
     for (auto& f : faders) f->slider.setLookAndFeel (nullptr);
 }
@@ -536,6 +563,13 @@ void BigSixAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
     for (int i = 0; i < 3; ++i)
         if (sizeBtn (i).contains (e.getPosition())) { applySize (i); return; }
+    if (juce::Rectangle<int> (100, Lay::barY, 110, kHd - Lay::barY).contains (e.getPosition().translated (0, kShift)))
+    {
+        const auto pref = gpuDir().getChildFile ("bigsix_gpu_on");
+        if (! gpuOn) { pref.create(); gpuDir().getChildFile ("bigsix_gpu_check").create(); gpuTick = 0; setGpu (true); }
+        else { pref.deleteFile(); gpuDir().getChildFile ("bigsix_gpu_check").deleteFile(); setGpu (false); }
+        return;
+    }
     if (juce::Rectangle<int> (Lay::masterX + 14, 878, Lay::masterW - 28, 104).contains (e.getPosition().translated (0, kShift))) { peakHoldDb = peakWin = -100.0f; peakTick = 0; repaint(); }
 }
 
@@ -944,6 +978,7 @@ void BigSixAudioProcessorEditor::buildDyn()
 void BigSixAudioProcessorEditor::timerCallback()
 {
     if (! isVisible()) return;
+    if (gpuOn && gpuTick >= 0 && ++gpuTick > 150) { gpuDir().getChildFile ("bigsix_gpu_check").deleteFile(); gpuTick = -1; }   // 5 s con GPU sin problema
     using namespace Lay;
     auto upd = [] (float& shown, float& hld, int& age, float linv)
     {
@@ -1127,6 +1162,8 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kHd - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68)); g.setFont (labelFont (12.0f));
     g.drawText ("v1.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
+    g.setColour (gpuOn ? juce::Colour (0xff6fd08a) : juce::Colour (0xff5b5f68));
+    g.drawText (gpuOn ? "GPU: ON" : "GPU: OFF", juce::Rectangle<float> (110.0f, (float) barY, 100.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
     g.restoreState();
     {
         static const char* lab[3] = { "S", "M", "L" };
