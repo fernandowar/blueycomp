@@ -127,6 +127,9 @@ BigSixAudioProcessor::BigSixAudioProcessor()
     static const char* mn[mCount] = { "g_thr", "g_auto", "g_make", "g_in", "m_lvl", "bb_lvl", "bb_mute", "ext1_lvl", "ext2_lvl", "ext1_main", "ext2_main",
                                       "rev_len", "dly_fb", "dly_div", "mon_src", "mon_lvl", "mon_dim", "mon_dimlvl", "mon_cut", "mon_mono", "vca_lvl" };
     for (int p = 0; p < mCount; ++p) mprm[p] = apvts.getRawParameterValue (mn[p]);
+    vcaApplied = *mprm[vcaLvl];
+    apvts.addParameterListener ("vca_lvl", this);
+    startTimerHz (30);   // respaldo para cuando el VCA llega por automatizacion (otro hilo)
     for (auto& a : chPeak) { a[0] = 0.0f; a[1] = 0.0f; }
     for (auto& a : chDyn) { a[0] = a[1] = a[2] = 1.0f; }
     for (auto& a : chGr) a = 0.0f;
@@ -283,7 +286,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         static const double divs[3] = { 1.0, 0.5, 0.125 };   // 1/4, 1/8, 1/32 (en negras)
         delayFx.setTime ((float) (60.0 / bpm * divs[juce::jlimit (0, 2, (int) std::lround (mv (dlyDiv)))]));
     }
-    const float vcaDb = mv (vcaLvl); const bool vcaOff = vcaDb <= -79.5f; const float vcaG = vcaOff ? 0.0f : bs::dbToGain (vcaDb);
+    const bool vcaOff = false; const float vcaG = 1.0f;   // el VCA mueve los faders de canal (ver syncVca), no es un nivel aparte
     const bool bbMuted = mv (bbMute) > 0.5f, dimOn = mv (monDim) > 0.5f, cutOn = mv (monCut) > 0.5f, monoOn = mv (monMono) > 0.5f;
 
     // caracter analogico: cada canal tiene su propia saturacion suave y su propio crosstalk (fijos, por numero de canal)
@@ -463,10 +466,34 @@ void BigSixAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, destData);
 }
 
+void BigSixAudioProcessor::parameterChanged (const juce::String&, float)
+{
+    if (juce::MessageManager::getInstanceWithoutCreating() != nullptr && juce::MessageManager::getInstance()->isThisTheMessageThread()) syncVca();
+    else vcaPending = true;
+}
+
+void BigSixAudioProcessor::syncVca()
+{
+    vcaPending = false;
+    if (vcaSuppress) return;
+    const float now = *mprm[vcaLvl];
+    const float delta = now - vcaApplied;
+    if (std::abs (delta) < 1.0e-4f) return;
+    vcaApplied = now;
+    for (int c = 0; c < kCh; ++c)
+        if (auto* p = apvts.getParameter (cid (c, "lvl")))
+        {
+            const float old = p->convertFrom0to1 (p->getValue());
+            if (old <= -79.5f) continue;                       // canal en -inf: queda en -inf
+            const float nv = juce::jlimit (-80.0f, 12.0f, old + delta);
+            if (std::abs (nv - old) > 1.0e-5f) p->setValueNotifyingHost (p->convertTo0to1 (nv));
+        }
+}
+
 void BigSixAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+        { vcaSuppress = true; if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml)); vcaApplied = *mprm[vcaLvl]; vcaSuppress = false; }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new BigSixAudioProcessor(); }

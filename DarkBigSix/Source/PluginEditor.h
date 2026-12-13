@@ -128,19 +128,27 @@ private:
     int holdAge[BigSixAudioProcessor::kCh + 3][2] {};
     float grS[BigSixAudioProcessor::kCh] {}, gGrS = 0.0f;
     int loudMode = 1, gonioRd = 0;
-    float peakHoldDb = -100.0f;
+    float peakHoldDb = -100.0f, peakWin = -100.0f; int peakTick = 0;
     float corrS = 0.0f;
     juce::Image gonioImg;
     float lufsMS = -200.0f, lufsSS = -200.0f, lufsIS = -200.0f, tpS = -200.0f;
+    static constexpr int kDynS = 3;   // resolucion del fondo en cache (x3 para que los bordes se vean nitidos al hacer zoom)
     struct DynView : juce::Component
     {
-        DynView (const juce::Image* t, std::function<void (juce::Graphics&)> f, std::function<int()> s) : tex (t), fn (std::move (f)), sig (std::move (s)) { setOpaque (true); setInterceptsMouseClicks (false, false); }
-        void paint (juce::Graphics& g) override;
+        DynView (juce::Image b, juce::Point<int> o, std::function<void (juce::Graphics&)> f, std::function<int()> s) : bg (std::move (b)), origin (o), fn (std::move (f)), sig (std::move (s)) { setOpaque (true); setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics& g) override
+        {
+            g.drawImage (bg, 0, 0, getWidth(), getHeight(), 0, 0, bg.getWidth(), bg.getHeight());   // fondo ya dibujado: una sola llamada
+            g.addTransform (juce::AffineTransform::translation (-(float) origin.x, -(float) origin.y));
+            fn (g);
+        }
         void tick() { const int v = sig(); if (v != last) { last = v; repaint(); } }
-        const juce::Image* tex; std::function<void (juce::Graphics&)> fn; std::function<int()> sig; int last = 0x7fffffff;
+        juce::Image bg; juce::Point<int> origin; std::function<void (juce::Graphics&)> fn; std::function<int()> sig; int last = 0x7fffffff;
     };
     std::vector<std::unique_ptr<DynView>> dyns;
-    void addDyn (juce::Rectangle<int> designRect, std::function<void (juce::Graphics&)> fn, std::function<int()> sig);
+    juce::Image makeBg (juce::Rectangle<int> designRect, const std::function<void (juce::Graphics&)>& base);
+    void addDyn (juce::Rectangle<int> designRect, std::function<void (juce::Graphics&)> fn, std::function<int()> sig, std::function<void (juce::Graphics&)> base = {});
+    void addMeter (juce::Rectangle<float> mr, const float* lv, const float* hd);
     void buildDyn();
     int gonioFrame = 0, gonioIdle = 0, nameTick = 0;
     juce::String senderNames[BigSixAudioProcessor::kCh], nameOv[BigSixAudioProcessor::kCh];

@@ -13,7 +13,7 @@
 // Seccion master: compresor de bus tipo G, ST CUE 1/2, phones 1/2, entradas EXT, monitor (dim/cut/mono) y fader MAIN.
 // El audio se rutea dentro de la consola: cada entrada es un bus de entrada del plugin y las salidas son
 // Main, Bus B, Cue 1, Cue 2, Monitor, Phones 1 y Phones 2.
-class BigSixAudioProcessor : public juce::AudioProcessor
+class BigSixAudioProcessor : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener, private juce::Timer
 {
 public:
     static constexpr int kCh = bs::kCh, kMic = bs::kMic;
@@ -23,7 +23,10 @@ public:
               revLen, dlyFb, dlyDiv, monSrc, monLvl, monDim, monDimLvl, monCut, monMono, vcaLvl, mCount };
 
     BigSixAudioProcessor();
-    ~BigSixAudioProcessor() override = default;
+    ~BigSixAudioProcessor() override { stopTimer(); apvts.removeParameterListener ("vca_lvl", this); }
+
+    // VCA general: al moverlo, TODOS los faders de canal se mueven los mismos dB (relativo). Public para pruebas.
+    void syncVca();
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -45,6 +48,9 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    void parameterChanged (const juce::String&, float) override;
+    void timerCallback() override { syncVca(); }
+    float vcaApplied = 0.0f; std::atomic<bool> vcaPending { false }, vcaSuppress { false };
 
     static juce::String cid (int ch, const char* name) { return "c" + juce::String (ch + 1) + "_" + name; }
     static bool isMic (int ch) { return ch < kMic; }
