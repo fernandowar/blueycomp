@@ -286,12 +286,23 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float vcaDb = mv (vcaLvl); const bool vcaOff = vcaDb <= -79.5f; const float vcaG = vcaOff ? 0.0f : bs::dbToGain (vcaDb);
     const bool bbMuted = mv (bbMute) > 0.5f, dimOn = mv (monDim) > 0.5f, cutOn = mv (monCut) > 0.5f, monoOn = mv (monMono) > 0.5f;
 
+    // caracter analogico: cada canal tiene su propia saturacion suave y su propio crosstalk (fijos, por numero de canal)
+    float satD[kCh], satInv[kCh], xtLR[kCh], xtAdj[kCh];
+    for (int c = 0; c < kCh; ++c)
+    {
+        auto u = [c] (float k) { const float v = std::sin ((float) (c + 1) * k) * 43758.5453f; return v - std::floor (v); };   // 0..1 fijo por canal
+        satD[c] = 0.55f + 0.35f * u (12.9898f);          // empuje del "transformador/amp" distinto en cada canal
+        satInv[c] = 1.0f / satD[c];
+        xtLR[c]  = 0.0005f + 0.0006f * u (78.233f);      // fuga L<->R del propio canal: ~ -66 a -59 dB
+        xtAdj[c] = 0.0002f + 0.0004f * u (39.346f);      // fuga del canal vecino: ~ -74 a -64 dB
+    }
     float chPk[kCh][2] {}, mainPk[2] {}, monPk[2] {}, bbPk[2] {}, grPk[kCh] {}, gGrPk = 0.0f;
 
     for (int i = 0; i < N; ++i)
     {
         float mainL = 0, mainR = 0, bbL = 0, bbR = 0, c1L = 0, c1R = 0, c2L = 0, c2R = 0, pflL = 0, pflR = 0;
 
+        float prevL = 0.0f, prevR = 0.0f;   // pre-fader del canal anterior (crosstalk entre vecinos)
         for (int c = 0; c < kCh; ++c)
         {
             const int bus = c;
@@ -300,7 +311,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             const bool mic = isMic (c);
             // canal sin entrada hace rato: no hay nada que procesar (ahorra CPU)
             if (nc == 0) { if (idleSamp[c] < 1000000) ++idleSamp[c]; } else idleSamp[c] = 0;
-            if (nc == 0 && idleSamp[c] > 24000 && ! pfl[c]) continue;
+            if (nc == 0 && idleSamp[c] > 24000 && ! pfl[c]) { prevL = prevR = 0.0f; continue; }
             // los medidores siguen aunque no haya entrada
             float x[2] { 0, 0 };
             if (nc > 0)
@@ -329,6 +340,14 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 if (std::abs (ppl - pcPL[c]) > 1.0e-6f) { pcPL[c] = ppl; panGains (ppl, pcAL[c], pcAR[c]); }   // trigonometria solo si el pan se mueve
                 if (std::abs (ppr - pcPR[c]) > 1.0e-6f) { pcPR[c] = ppr; panGains (ppr, pcBL[c], pcBR[c]); }
                 pl = x[0] * pcAL[c] + x[1] * pcBL[c]; pr = x[0] * pcAR[c] + x[1] * pcBR[c];
+            }
+            {   // crosstalk: L<->R propio + un poco del canal vecino, y saturacion suave distinta por canal
+                const float rawL = pl, rawR = pr;
+                pl = rawL + xtLR[c] * rawR + xtAdj[c] * prevL;
+                pr = rawR + xtLR[c] * rawL + xtAdj[c] * prevR;
+                prevL = rawL; prevR = rawR;
+                auto sat = [&] (float v) { float u = juce::jlimit (-3.0f, 3.0f, v * satD[c]); return u * (27.0f + u * u) / (27.0f + 9.0f * u * u) * satInv[c]; };
+                pl = sat (pl); pr = sat (pr);
             }
             const bool muted = cv (c, cMute) > 0.5f;
             const float fad = chFader[c].step ((muted || vcaOff || cv (c, cLvl) <= -79.5f) ? 0.0f : vcaG * bs::dbToGain (cv (c, cLvl) + st.outTol));
