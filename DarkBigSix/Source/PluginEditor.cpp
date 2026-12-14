@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include <map>
 #include "DarkBigSixFonts.h"
 
 using namespace D4kColours;
@@ -63,9 +64,20 @@ void D4kLookAndFeel::paintKnob (juce::Graphics& g, juce::Point<float> c, float R
     const float botY = cc.y + h;
 
     // sombra proyectada sobre la chapa
-    juce::Path shadowP;
-    shadowP.addEllipse (cc.x - cr, botY - cr, cr * 2.0f, cr * 2.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.65f), (int) (R * 0.45f), { (int) (R * 0.10f), (int) (R * 0.18f) }).drawForPath (g, shadowP);
+    {   // la sombra difuminada es lo mas caro del dibujo: se genera una sola vez por tamano de perilla y despues solo se copia
+        static std::map<int, juce::Image> shadowCache;
+        const int key = (int) std::lround (R * 10.0f);
+        auto& img = shadowCache[key];
+        const int m = (int) std::ceil (R * 1.0f), W = (int) std::ceil (cr * 2.0f) + 2 * m;
+        if (! img.isValid())
+        {
+            img = juce::Image (juce::Image::ARGB, W, W, true);
+            juce::Graphics ig (img);
+            juce::Path sp; sp.addEllipse ((float) m, (float) m, cr * 2.0f, cr * 2.0f);
+            juce::DropShadow (juce::Colours::black.withAlpha (0.65f), (int) (R * 0.45f), { (int) (R * 0.10f), (int) (R * 0.18f) }).drawForPath (ig, sp);
+        }
+        g.drawImageAt (img, (int) std::lround (cc.x - cr - (float) m), (int) std::lround (botY - cr - (float) m));
+    }
 
     // base negra
     g.setColour (juce::Colour (0xff050506));
@@ -190,28 +202,38 @@ void D4kLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int widt
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff000000), slot.getX(), 0.0f, juce::Colour (0xff2a2c31), slot.getRight(), 0.0f, false));
     g.fillRoundedRectangle (slot, 3.0f);
 
-    // tapa negra con linea blanca central (como la Big Six real)
+    // tapa negra con linea blanca central (como la Big Six real): se dibuja una vez (con su sombra) y despues solo se copia
     const float hh = (float) faderThumbHalf;
     const float cw = 40.0f, ch = hh * 2.0f;
-    const juce::Rectangle<float> capR (cx - cw * 0.5f, sliderPos - hh, cw, ch);
-    juce::Path rr; rr.addRoundedRectangle (capR, 3.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 9, { 0, 4 }).drawForPath (g, rr);
+    constexpr int m = 14, S = 3;
+    static juce::Image capImg; static int capHh = -1;
+    if (! capImg.isValid() || capHh != faderThumbHalf)
     {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (rr);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3b3f), 0.0f, capR.getY(), juce::Colour (0xff0e0e10), 0.0f, capR.getBottom(), false));
-        g.fillRect (capR);
-        for (int i = 1; i < 15; ++i)   // estrias horizontales
+        capHh = faderThumbHalf;
+        capImg = juce::Image (juce::Image::ARGB, (int) (cw + 2 * m) * S, (int) (ch + 2 * m) * S, true);
+        juce::Graphics ig (capImg);
+        ig.addTransform (juce::AffineTransform::scale ((float) S));
+        const juce::Rectangle<float> capR ((float) m, (float) m, cw, ch);
+        juce::Path rr; rr.addRoundedRectangle (capR, 3.0f);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 9, { 0, 4 }).drawForPath (ig, rr);
         {
-            const float y = capR.getY() + ch * (float) i / 15.0f;
-            if (i == 7 || i == 8) continue;
-            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (capR.getX(), y, cw, 1.4f);
-            g.setColour (juce::Colours::white.withAlpha (0.07f)); g.fillRect (capR.getX(), y + 1.4f, cw, 1.0f);
+            juce::Graphics::ScopedSaveState ss (ig);
+            ig.reduceClipRegion (rr);
+            ig.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3b3f), 0.0f, capR.getY(), juce::Colour (0xff0e0e10), 0.0f, capR.getBottom(), false));
+            ig.fillRect (capR);
+            for (int i = 1; i < 15; ++i)   // estrias horizontales
+            {
+                const float y = capR.getY() + ch * (float) i / 15.0f;
+                if (i == 7 || i == 8) continue;
+                ig.setColour (juce::Colours::black.withAlpha (0.55f)); ig.fillRect (capR.getX(), y, cw, 1.4f);
+                ig.setColour (juce::Colours::white.withAlpha (0.07f)); ig.fillRect (capR.getX(), y + 1.4f, cw, 1.0f);
+            }
+            ig.setColour (juce::Colour (0xfff2f2f4)); ig.fillRect (capR.getX(), capR.getCentreY() - 1.5f, cw, 3.0f);
         }
-        g.setColour (juce::Colour (0xfff2f2f4)); g.fillRect (capR.getX(), capR.getCentreY() - 1.5f, cw, 3.0f);
+        ig.setColour (juce::Colour (0xff5b5d62).withAlpha (0.8f));
+        ig.strokePath (rr, juce::PathStrokeType (0.9f));
     }
-    g.setColour (juce::Colour (0xff5b5d62).withAlpha (0.8f));
-    g.strokePath (rr, juce::PathStrokeType (0.9f));
+    g.drawImage (capImg, (int) std::lround (cx - cw * 0.5f) - m, (int) std::lround (sliderPos - hh) - m, (int) cw + 2 * m, (int) ch + 2 * m, 0, 0, capImg.getWidth(), capImg.getHeight());
 }
 
 //==============================================================================
@@ -466,60 +488,35 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     buildTexture();
     setSize (kW, kH);
     for (auto* ch : getChildren()) ch->setTopLeftPosition (ch->getX(), ch->getY() - kShift);
-    // modo GPU: si la sesion anterior con GPU no duro 5 s (cierre o fallo), se desactiva solo
-    {
-        const auto pref = gpuDir().getChildFile ("bigsix_gpu_on"), chk = gpuDir().getChildFile ("bigsix_gpu_check");
-        if (pref.existsAsFile())
-        {
-            if (chk.existsAsFile()) { pref.deleteFile(); chk.deleteFile(); }
-            else { chk.create(); setGpu (true); }
-        }
-    }
     // todo lo estatico (perillas, faders, botones) se guarda como imagen: si una region grande se repinta por culpa de los medidores, solo se copian imagenes
     for (auto* ch : getChildren()) ch->setBufferedToImage (true);
     buildDyn();
-    sizeIdx = juce::jlimit (0, 2, (int) processor.apvts.state.getProperty ("uiSize", 1));
+    sizeIdx = juce::jlimit (0, 3, (int) processor.apvts.state.getProperty ("uiSize", 1));
     applySize (sizeIdx);
     startTimerHz (30);
 }
 
-juce::File BigSixAudioProcessorEditor::gpuDir()
-{
-    auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("DarkShapeStudios");
-    d.createDirectory();
-    return d;
-}
-
-void BigSixAudioProcessorEditor::setGpu (bool on)
-{
-    if (on == gpuOn) return;
-    gpuOn = on;
-    if (on) { gl.setComponentPaintingEnabled (true); gl.setContinuousRepainting (false); gl.attachTo (*this); }
-    else gl.detach();
-    repaint();
-}
-
 BigSixAudioProcessorEditor::~BigSixAudioProcessorEditor()
 {
-    gl.detach();
-    gpuDir().getChildFile ("bigsix_gpu_check").deleteFile();
     for (auto& k : knobs) k->slider.setLookAndFeel (nullptr);
     for (auto& f : faders) f->slider.setLookAndFeel (nullptr);
 }
 
-namespace { juce::Rectangle<int> sizeBtn (int i) { return { kW - 150 + i * 46, 3, 42, 24 }; } }
+namespace { juce::Rectangle<int> sizeBtn (int i) { return i < 3 ? juce::Rectangle<int> { kW - 210 + i * 46, 3, 42, 24 } : juce::Rectangle<int> { kW - 72, 3, 60, 24 }; } }
 
 void BigSixAudioProcessorEditor::applySize (int idx)
 {
     // Ajuste automatico a la pantalla: L = ocupa todo el alto disponible, M/S un poco menos
-    float fit = 0.62f;
+    float fit = 0.62f, fullFit = 0.62f;
     if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
     {
         auto a = d->userArea;
-        fit = juce::jmin ((a.getHeight() - 100) / (float) kH, (a.getWidth() - 20) / (float) kW);
+        fit = juce::jmin ((a.getHeight() - 70) / (float) kH, (a.getWidth() - 10) / (float) kW);
+        fullFit = juce::jmin ((a.getHeight() - 36) / (float) kH, (float) a.getWidth() / (float) kW);   // FULL: todo el area util de la pantalla
     }
     fit = juce::jlimit (0.30f, 1.0f, fit);
-    const float sc[3] = { fit * 0.86f / 0.80f, fit * 0.98f / 0.80f, fit * 1.0f / 0.80f };
+    fullFit = juce::jlimit (0.30f, 2.5f, fullFit);
+    const float sc[4] = { fit * 0.92f / 0.80f, fit * 1.0f / 0.80f, fit * 1.0f / 0.80f, fullFit / 0.80f };
     sizeIdx = idx;
     processor.apvts.state.setProperty ("uiSize", idx, nullptr);
     setScaleFactor (sc[idx]);
@@ -561,15 +558,8 @@ void BigSixAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
 
 void BigSixAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         if (sizeBtn (i).contains (e.getPosition())) { applySize (i); return; }
-    if (juce::Rectangle<int> (100, Lay::barY, 110, kHd - Lay::barY).contains (e.getPosition().translated (0, kShift)))
-    {
-        const auto pref = gpuDir().getChildFile ("bigsix_gpu_on");
-        if (! gpuOn) { pref.create(); gpuDir().getChildFile ("bigsix_gpu_check").create(); gpuTick = 0; setGpu (true); }
-        else { pref.deleteFile(); gpuDir().getChildFile ("bigsix_gpu_check").deleteFile(); setGpu (false); }
-        return;
-    }
     if (juce::Rectangle<int> (Lay::masterX + 14, 878, Lay::masterW - 28, 104).contains (e.getPosition().translated (0, kShift))) { peakHoldDb = peakWin = -100.0f; peakTick = 0; repaint(); }
 }
 
@@ -901,7 +891,7 @@ void BigSixAudioProcessorEditor::buildDyn()
             const float th[5] = { 1.0f, 2.0f, 3.0f, 4.0f, 6.0f };
             const juce::Colour cols[5] = { juce::Colour (0xff3ddc6a), juce::Colour (0xff3ddc6a), juce::Colour (0xffffd23a), juce::Colour (0xffffd23a), juce::Colour (0xffff3a3a) };
             drawLeds (g, lr, 5, th, cols, grS[c]);
-        }, [this, c] { return (int) std::lround (grS[c] * 3.0f); });
+        }, [this, c] { return (int) std::lround (grS[c] * 2.0f); });
         addMeter ({ (float) (x + w - 34), (float) faderY + 10.0f, 20.0f, 310.0f }, lvl[c], hold[c]);
     }
     const float mx = (float) masterX, rx = (float) mainX;
@@ -912,7 +902,7 @@ void BigSixAudioProcessorEditor::buildDyn()
             const float th[5] = { 1.0f, 3.0f, 6.0f, 9.0f, 15.0f };
             const juce::Colour cols[5] = { juce::Colour (0xff3ddc6a), juce::Colour (0xff3ddc6a), juce::Colour (0xffffd23a), juce::Colour (0xffff9a2e), juce::Colour (0xffff3a3a) };
             drawLeds (g, lr, 5, th, cols, gGrS);
-        }, [this] { return (int) std::lround (gGrS * 3.0f); });
+        }, [this] { return (int) std::lround (gGrS * 2.0f); });
     }
     {
         addMeter ({ rx + 40.0f, 176.0f, 76.0f, 400.0f }, monLvl, monHold);
@@ -972,13 +962,12 @@ void BigSixAudioProcessorEditor::buildDyn()
         g.drawText ("PHASE", juce::Rectangle<float> (cx0 - 25.0f, cb.getBottom() + 2.0f, 50.0f, 11.0f), juce::Justification::centred, false);
         g.drawText ("+1", juce::Rectangle<float> (cb.getRight() - 20.0f, cb.getBottom() + 2.0f, 20.0f, 11.0f), juce::Justification::centredRight, false);
     
-    }, [this] { return gonioFrame >> 1; });   // el goniometro se refresca a la mitad de frecuencia
+    }, [this] { return gonioFrame / 3; });   // el goniometro se refresca a 10 Hz
 }
 
 void BigSixAudioProcessorEditor::timerCallback()
 {
     if (! isVisible()) return;
-    if (gpuOn && gpuTick >= 0 && ++gpuTick > 150) { gpuDir().getChildFile ("bigsix_gpu_check").deleteFile(); gpuTick = -1; }   // 5 s con GPU sin problema
     using namespace Lay;
     auto upd = [] (float& shown, float& hld, int& age, float linv)
     {
@@ -1001,7 +990,7 @@ void BigSixAudioProcessorEditor::timerCallback()
         constexpr int N = BigSixAudioProcessor::kGonio;
         const int wp = processor.gonioPos.load();
         int n = (wp - gonioRd + N) % N;
-        if (n > 600) n = 600;
+        if (n > 400) n = 400;
         juce::Graphics gg (gonioImg);
         gg.setColour (juce::Colour (0xff111317).withAlpha (0.28f)); gg.fillAll();
         const float S = (float) gonioImg.getWidth() * 0.5f;
@@ -1162,17 +1151,15 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kHd - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68)); g.setFont (labelFont (12.0f));
     g.drawText ("v1.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
-    g.setColour (gpuOn ? juce::Colour (0xff6fd08a) : juce::Colour (0xff5b5f68));
-    g.drawText (gpuOn ? "GPU: ON" : "GPU: OFF", juce::Rectangle<float> (110.0f, (float) barY, 100.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
     g.restoreState();
     {
-        static const char* lab[3] = { "S", "M", "L" };
-        for (int i = 0; i < 3; ++i)
+        static const char* lab[4] = { "S", "M", "L", "FULL" };
+        for (int i = 0; i < 4; ++i)
         {
             auto r = sizeBtn (i).toFloat();
             g.setColour (i == sizeIdx ? juce::Colour (0xffd9dbe0) : juce::Colour (0xff15171b)); g.fillRoundedRectangle (r, 3.0f);
             g.setColour (juce::Colour (0xff4a4e57)); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-            g.setColour (i == sizeIdx ? juce::Colour (0xff15171b) : juce::Colour (0xffb9bbc0)); g.setFont (numberFont (15.0f));
+            g.setColour (i == sizeIdx ? juce::Colour (0xff15171b) : juce::Colour (0xffb9bbc0)); g.setFont (numberFont (i == 3 ? 12.0f : 15.0f));
             g.drawText (lab[i], r, juce::Justification::centred, false);
         }
     }

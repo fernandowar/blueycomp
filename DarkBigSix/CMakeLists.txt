@@ -66,7 +66,6 @@ target_link_libraries(DarkBigSix
         DarkBigSixFonts
         juce::juce_audio_utils
         juce::juce_dsp
-        juce::juce_opengl
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
