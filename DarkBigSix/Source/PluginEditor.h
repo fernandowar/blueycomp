@@ -62,11 +62,14 @@ class BigSixAudioProcessorEditor : public juce::AudioProcessorEditor,
                                    private juce::Timer
 {
 public:
-    explicit BigSixAudioProcessorEditor (BigSixAudioProcessor&);
+    explicit BigSixAudioProcessorEditor (BigSixAudioProcessor&, bool fullscreenInstance = false);
     ~BigSixAudioProcessorEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override {}
+    bool fullInstance = false;               // true = esta copia vive en la ventana de pantalla completa
+    std::function<void()> onExit;            // cierra la pantalla completa
+    void openFullscreen();
     // La interfaz se dibuja al 80 %: la escala del host se multiplica por este factor
     void setScaleFactor (float s) override { juce::AudioProcessorEditor::setScaleFactor (s * 0.80f); }
 
@@ -132,7 +135,7 @@ private:
     float corrS = 0.0f;
     juce::Image gonioImg;
     float lufsMS = -200.0f, lufsSS = -200.0f, lufsIS = -200.0f, tpS = -200.0f;
-    static constexpr int kDynS = 2;   // resolucion del fondo en cache (x3 para que los bordes se vean nitidos al hacer zoom)
+    static constexpr int kDynS = 1;   // resolucion del fondo en cache (x3 para que los bordes se vean nitidos al hacer zoom)
     struct DynView : juce::Component
     {
         DynView (juce::Image b, juce::Point<int> o, std::function<void (juce::Graphics&)> f, std::function<int()> s) : bg (std::move (b)), origin (o), fn (std::move (f)), sig (std::move (s)) { setOpaque (true); setInterceptsMouseClicks (false, false); }

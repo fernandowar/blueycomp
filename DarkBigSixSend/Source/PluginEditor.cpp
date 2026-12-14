@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#ifndef DS_VERSION_STRING
+ #define DS_VERSION_STRING "v1.6"
+#endif
 #include "DarkBigSixSendFonts.h"
 
 namespace
@@ -89,6 +92,7 @@ void SendAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff25272c)); g.drawRect (getLocalBounds(), 1);
     g.setFont (barlow (13.0f)); g.setColour (dim);
     g.drawText ("DARK BIG SIX  SEND", 12, 8, 200, 18, juce::Justification::centredLeft);
+    g.setFont (barlow (10.0f)); g.drawText (juce::String::fromUTF8 (DS_VERSION_STRING), 12, getHeight() - 16, 200, 14, juce::Justification::centredLeft);
     g.setColour (target > 0 ? (linkedNow ? green : amber) : edge);
     g.fillEllipse ((float) getWidth() - 22.0f, 12.0f, 9.0f, 9.0f);
 

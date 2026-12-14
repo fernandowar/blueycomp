@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#ifndef DS_VERSION_STRING
+ #define DS_VERSION_STRING "v1.6"
+#endif
 #include <map>
 #include "DarkBigSixFonts.h"
 
@@ -379,7 +382,7 @@ void BigSixAudioProcessorEditor::addFader (const juce::String& id, int x, int y,
     s.setName (id);
     s.onValueChange = [this, &s] { showReadout (s); };
     s.setVelocityBasedMode (true);   // arrastre mas firme: lento = ajuste fino, rapido = recorrido grande
-    s.setVelocityModeParameters (0.9, 1, 0.12, false);
+    s.setVelocityModeParameters (0.6, 1, 0.06, false);
     addAndMakeVisible (s);
     f->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, id, s);
     s.setBounds (x, y, w, h);
@@ -440,9 +443,10 @@ void BigSixAudioProcessorEditor::layoutStrip (int c, int x, int w)
     (void) w;
 }
 
-BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
+BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p, bool fullscreenInstance)
     : AudioProcessorEditor (&p), processor (p)
 {
+    fullInstance = fullscreenInstance;
     using M = std::vector<std::pair<double, juce::String>>;
     using namespace Lay;
     const juce::String inf = juce::String::fromUTF8 ("\xe2\x88\x9e");
@@ -494,9 +498,68 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     // todo lo estatico (perillas, faders, botones) se guarda como imagen: si una region grande se repinta por culpa de los medidores, solo se copian imagenes
     for (auto* ch : getChildren()) ch->setBufferedToImage (true);
     buildDyn();
-    sizeIdx = juce::jlimit (0, 3, (int) processor.apvts.state.getProperty ("uiSize", 1));
-    applySize (sizeIdx);
+    sizeIdx = juce::jlimit (0, 2, (int) processor.apvts.state.getProperty ("uiSize", 1));
+    if (! fullInstance) applySize (sizeIdx);
     startTimerHz (60);
+}
+
+// ---- pantalla completa: una ventana propia (sin marco, modo kiosco) con otra copia del editor escalada para llenar la pantalla ----
+namespace
+{
+struct FsWrap : juce::Component, juce::KeyListener
+{
+    FsWrap (BigSixAudioProcessor& p, std::function<void()> c) : close (std::move (c))
+    {
+        ed = std::make_unique<BigSixAudioProcessorEditor> (p, true);
+        ed->onExit = close;
+        addAndMakeVisible (*ed);
+        ed->addKeyListener (this); addKeyListener (this);
+        setWantsKeyboardFocus (true);
+    }
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); }
+    void resized() override
+    {
+        const float s = juce::jmin ((float) getWidth() / (float) kW, (float) getHeight() / (float) kH);
+        ed->setTransform (juce::AffineTransform::scale (s));
+        ed->setBounds (juce::roundToInt (((float) getWidth() - (float) kW * s) * 0.5f), juce::roundToInt (((float) getHeight() - (float) kH * s) * 0.5f), kW, kH);
+    }
+    bool keyPressed (const juce::KeyPress& k, juce::Component*) override { if (k == juce::KeyPress::escapeKey) { close(); return true; } return false; }
+    std::unique_ptr<BigSixAudioProcessorEditor> ed; std::function<void()> close;
+};
+
+struct FullWin : juce::DocumentWindow
+{
+    FullWin (BigSixAudioProcessor& p, std::function<void()> c) : juce::DocumentWindow ("Dark Big Six", juce::Colours::black, 0), close (std::move (c))
+    {
+        setUsingNativeTitleBar (false); setTitleBarHeight (0); setResizable (false, false);
+        setContentOwned (new FsWrap (p, close), false);
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) setBounds (d->totalArea);
+        setVisible (true);
+        juce::Desktop::getInstance().setKioskModeComponent (this, false);
+        toFront (true);
+    }
+    void closeButtonPressed() override { close(); }
+    std::function<void()> close;
+};
+
+std::unique_ptr<FullWin> gFs;
+std::atomic<bool> gFsOpen { false };
+
+void closeFs()
+{
+    juce::MessageManager::callAsync ([]
+    {
+        if (gFs) { juce::Desktop::getInstance().setKioskModeComponent (nullptr); gFs.reset(); }
+        gFsOpen = false;
+    });
+}
+}
+
+void BigSixAudioProcessorEditor::openFullscreen()
+{
+    if (gFs) return;
+    gFsOpen = true;
+    gFs = std::make_unique<FullWin> (processor, [] { closeFs(); });
 }
 
 juce::Rectangle<int> BigSixAudioProcessorEditor::readoutRect() { return { kW - 700, Lay::barY - kShift, 480, kHd - Lay::barY }; }
@@ -511,6 +574,7 @@ void BigSixAudioProcessorEditor::showReadout (juce::Slider& s)
 
 BigSixAudioProcessorEditor::~BigSixAudioProcessorEditor()
 {
+    if (! fullInstance && gFs) { juce::Desktop::getInstance().setKioskModeComponent (nullptr); gFs.reset(); gFsOpen = false; }
     for (auto& k : knobs) k->slider.setLookAndFeel (nullptr);
     for (auto& f : faders) f->slider.setLookAndFeel (nullptr);
 }
@@ -529,7 +593,7 @@ void BigSixAudioProcessorEditor::applySize (int idx)
     }
     fit = juce::jlimit (0.30f, 1.0f, fit);
     fullFit = juce::jlimit (0.30f, 2.5f, fullFit);
-    const float sc[4] = { fit * 0.92f / 0.80f, fit * 1.0f / 0.80f, fit * 1.0f / 0.80f, fullFit / 0.80f };
+    const float sc[4] = { fit * 0.78f / 0.80f, fit * 0.89f / 0.80f, fit * 1.0f / 0.80f, fullFit / 0.80f };
     sizeIdx = idx;
     processor.apvts.state.setProperty ("uiSize", idx, nullptr);
     setScaleFactor (sc[idx]);
@@ -572,7 +636,7 @@ void BigSixAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
 void BigSixAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
     for (int i = 0; i < 4; ++i)
-        if (sizeBtn (i).contains (e.getPosition())) { applySize (i); return; }
+        if (sizeBtn (i).contains (e.getPosition())) { if (fullInstance) { if (i == 3 && onExit) onExit(); } else if (i == 3) openFullscreen(); else applySize (i); return; }
     if (juce::Rectangle<int> (Lay::masterX + 14, 878, Lay::masterW - 28, 104).contains (e.getPosition().translated (0, kShift))) { peakHoldDb = peakWin = -100.0f; peakTick = 0; repaint(); }
 }
 
@@ -859,36 +923,43 @@ void BigSixAudioProcessorEditor::addDyn (juce::Rectangle<int> r, std::function<v
 
 static int qdb (float v) { return (int) std::lround (juce::jlimit (-100.0f, 20.0f, v) * 2.0f); }
 
-// medidor de barras: el fondo apagado y la imagen "todo encendido" se dibujan UNA vez; cada frame solo se copia la parte encendida
+// medidor de barras ULTRA liviano: el fondo (marco + barras apagadas) se dibuja una vez; cada frame solo se pintan hasta 3 rectangulos por barra (verde/ambar/rojo)
 void BigSixAudioProcessorEditor::addMeter (juce::Rectangle<float> mr, const float* lv, const float* hd)
 {
-    static const float all[2] = { 50.0f, 50.0f }, none[2] = { -100.0f, -100.0f };
+    constexpr float lo = -42.0f, hi = 3.0f;
+    const juce::Colour cG (0xff3ddc6a), cA (0xffe8a32e), cR (0xffe03a3a);
     const auto rect = mr.expanded (5.0f, 6.0f).getSmallestIntegerContainer();
-    const juce::Image lit = makeBg (rect, [this, mr] (juce::Graphics& g) { drawBars (g, mr, 2, all, none); });
-    addDyn (rect, [mr, rect, lit, lv, hd] (juce::Graphics& g)
+    const float gap = 3.0f, bw = (mr.getWidth() - gap) * 0.5f, H = mr.getHeight();
+    auto yOf = [mr, H] (float db) { return mr.getBottom() - (juce::jlimit (lo, hi, db) - lo) / (hi - lo) * H; };
+    addDyn (rect, [=] (juce::Graphics& g)
     {
-        constexpr float lo = -42.0f, hi = 3.0f; constexpr int segs = 22;
-        const float gap = 3.0f, bw = (mr.getWidth() - gap) * 0.5f, segH = mr.getHeight() / (float) segs;
+        for (int b = 0; b < 2; ++b)
+        {
+            const float x = mr.getX() + (float) b * (bw + gap), L = lv[b];
+            if (L > lo)
+            {
+                const float yG = yOf (juce::jmin (L, -12.0f));
+                g.setColour (cG); g.fillRect (x, yG, bw, mr.getBottom() - yG);
+                if (L > -12.0f) { const float yA = yOf (juce::jmin (L, -1.0f)); g.setColour (cA); g.fillRect (x, yA, bw, yG - yA);
+                    if (L > -1.0f) { const float yR = yOf (L); g.setColour (cR); g.fillRect (x, yR, bw, yA - yR); } }
+            }
+            if (hd[b] > lo) { g.setColour (juce::Colour (0xffffe2bd)); g.fillRect (x, yOf (hd[b]) - 1.0f, bw, 2.0f); }
+        }
+    }, [lv, hd, H] {
+        auto px = [H] (float v) { return v <= -42.0f ? 0 : 1 + (int) ((juce::jlimit (-42.0f, 3.0f, v) + 42.0f) / 45.0f * H / 2.0f); };   // cambia solo si se mueve >= 2 px
+        return ((px (lv[0]) * 211 + px (lv[1])) * 211 + px (hd[0])) * 211 + px (hd[1]); },
+    [this, mr, cG, cA, cR, bw, gap, yOf] (juce::Graphics& g)
+    {
+        g.setColour (juce::Colour (0xff050608)); g.fillRoundedRectangle (mr.expanded (4.0f, 5.0f), 3.0f);
+        g.setColour (juce::Colour (0xff3a3d45)); g.drawRoundedRectangle (mr.expanded (4.0f, 5.0f).reduced (0.5f), 3.0f, 1.0f);
         for (int b = 0; b < 2; ++b)
         {
             const float x = mr.getX() + (float) b * (bw + gap);
-            const int nLit = juce::jlimit (0, segs, (int) std::ceil ((lv[b] - lo) / (hi - lo) * (float) segs - 0.5f));
-            if (nLit > 0)
-            {
-                const int X0 = (int) std::floor (x), X1 = (int) std::ceil (x + bw), Y0 = (int) std::lround (mr.getBottom() - segH * (float) nLit), Y1 = (int) std::ceil (mr.getBottom());
-                g.drawImage (lit, X0, Y0, X1 - X0, Y1 - Y0, (X0 - rect.getX()) * kDynS, (Y0 - rect.getY()) * kDynS, (X1 - X0) * kDynS, (Y1 - Y0) * kDynS);
-            }
-            if (hd[b] > lo)
-            {
-                const float y = mr.getBottom() - (juce::jlimit (lo, hi, hd[b]) - lo) / (hi - lo) * mr.getHeight();
-                g.setColour (juce::Colour (0xffffe2bd)); g.fillRect (x, y - 1.0f, bw, 2.0f);
-            }
+            g.setColour (cG.withMultipliedBrightness (0.13f)); g.fillRect (x, yOf (-12.0f), bw, mr.getBottom() - yOf (-12.0f));
+            g.setColour (cA.withMultipliedBrightness (0.13f)); g.fillRect (x, yOf (-1.0f), bw, yOf (-12.0f) - yOf (-1.0f));
+            g.setColour (cR.withMultipliedBrightness (0.13f)); g.fillRect (x, mr.getY(), bw, yOf (-1.0f) - mr.getY());
         }
-    }, [lv, hd, mr] {
-        auto seg = [] (float v) { return juce::jlimit (0, 22, (int) std::ceil ((v + 42.0f) / 45.0f * 22.0f - 0.5f)); };
-        auto hp = [mr] (float v) { return v <= -42.0f ? 0 : 1 + (int) ((juce::jlimit (-42.0f, 3.0f, v) + 42.0f) / 45.0f * mr.getHeight() / 1.5f); };
-        return ((seg (lv[0]) * 23 + seg (lv[1])) * 977 + hp (hd[0])) * 977 + hp (hd[1]); },
-    [this, mr] (juce::Graphics& g) { drawBars (g, mr, 2, none, none); });
+    });
 }
 
 void BigSixAudioProcessorEditor::buildDyn()
@@ -980,7 +1051,7 @@ void BigSixAudioProcessorEditor::buildDyn()
 
 void BigSixAudioProcessorEditor::timerCallback()
 {
-    if (! isVisible()) return;
+    if (! isVisible() || (gFsOpen && ! fullInstance)) return;   // con la pantalla completa abierta, la copia de la ventana del host no trabaja
     if (readout.isNotEmpty() && ++readoutAge > 90) { readout = {}; repaint (readoutRect()); }
     using namespace Lay;
     auto upd = [] (float& shown, float& hld, int& age, float linv)
@@ -1164,18 +1235,19 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
     g.setFont (headFont (13.0f).withExtraKerningFactor (0.34f));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kHd - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68)); g.setFont (labelFont (12.0f));
-    g.drawText ("v1.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
+    g.drawText (juce::String::fromUTF8 (DS_VERSION_STRING), juce::Rectangle<float> (16.0f, (float) barY, 260.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
     if (readout.isNotEmpty()) { g.setColour (juce::Colour (0xffe9eaec)); g.setFont (labelFont (15.0f)); g.drawText (readout, juce::Rectangle<float> ((float) (kW - 700), (float) barY, 480.0f, (float) (kHd - barY)), juce::Justification::centredRight, false); }
     g.restoreState();
     {
         static const char* lab[4] = { "S", "M", "L", "FULL" };
         for (int i = 0; i < 4; ++i)
+            if (! (fullInstance && i < 3))
         {
             auto r = sizeBtn (i).toFloat();
             g.setColour (i == sizeIdx ? juce::Colour (0xffd9dbe0) : juce::Colour (0xff15171b)); g.fillRoundedRectangle (r, 3.0f);
             g.setColour (juce::Colour (0xff4a4e57)); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
             g.setColour (i == sizeIdx ? juce::Colour (0xff15171b) : juce::Colour (0xffb9bbc0)); g.setFont (numberFont (i == 3 ? 12.0f : 15.0f));
-            g.drawText (lab[i], r, juce::Justification::centred, false);
+            g.drawText (fullInstance ? "SALIR" : lab[i], r, juce::Justification::centred, false);
         }
     }
 }

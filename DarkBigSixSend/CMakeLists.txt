@@ -55,7 +55,14 @@ target_sources(DarkBigSixSend PRIVATE
 
 target_include_directories(DarkBigSixSend PRIVATE ../DarkBigSix/Source)
 
+# numero de version visible en la interfaz: version manual + hash corto del commit (para saber exactamente que instalaste)
+set(DS_VERSION "v1.6")
+execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE DS_GIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT DS_GIT)
+    set(DS_GIT "local")
+endif()
 target_compile_definitions(DarkBigSixSend PUBLIC
+    DS_VERSION_STRING="${DS_VERSION}-${DS_GIT}"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
