@@ -324,7 +324,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             }
             else if (chFader[c].cur < 1.0e-5f && ! pfl[c]) { /* sin entrada ni cola: saltar */ }
 
-            const float g = chGain[c].step (bs::dbToGain (cv (c, cGain) + st.trimTol));
+            const float g = chGain[c].step (trimCache[c].get (cv (c, cGain) + st.trimTol));
             if (mic) { x[0] *= g * (cv (c, cPhase) > 0.5f ? -1.0f : 1.0f); }
             else     { x[0] *= g; x[1] *= g; if (cv (c, cMono) > 0.5f) { const float m = 0.5f * (x[0] + x[1]); x[0] = x[1] = m; } }
             for (int k = 0; k < (mic ? 1 : 2); ++k) x[k] = chLp[c].process (k, chHp[c].process (k, x[k]));
@@ -354,7 +354,7 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             }
             // SOLO en el lugar: con algun solo activo solo suenan los canales con solo (el solo pasa por encima del mute)
             const bool muted = pflAny ? ! pfl[c] : cv (c, cMute) > 0.5f;
-            const float fad = chFader[c].step ((muted || vcaOff || cv (c, cLvl) <= -79.5f) ? 0.0f : vcaG * bs::dbToGain (cv (c, cLvl) + st.outTol));
+            const float fad = chFader[c].step ((muted || vcaOff || cv (c, cLvl) <= -79.5f) ? 0.0f : vcaG * faderCache[c].get (cv (c, cLvl) + st.outTol));
             const float ql = pl * fad, qr = pr * fad;   // post-fader
 
             if (pfl[c]) { pflL += pl; pflR += pr; }

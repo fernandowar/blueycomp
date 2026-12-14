@@ -146,6 +146,10 @@ private:
         juce::Image bg; juce::Point<int> origin; std::function<void (juce::Graphics&)> fn; std::function<int()> sig; int last = 0x7fffffff;
     };
     std::vector<std::unique_ptr<DynView>> dyns;
+    // lectura del valor mientras se arrastra una perilla/fader (en la barra inferior, mas liviano que la burbuja flotante)
+    juce::String readout; int readoutAge = 0;
+    void showReadout (juce::Slider& s);
+    static juce::Rectangle<int> readoutRect();
     juce::Image makeBg (juce::Rectangle<int> designRect, const std::function<void (juce::Graphics&)>& base);
     void addDyn (juce::Rectangle<int> designRect, std::function<void (juce::Graphics&)> fn, std::function<int()> sig, std::function<void (juce::Graphics&)> base = {});
     void addMeter (juce::Rectangle<float> mr, const float* lv, const float* hd);

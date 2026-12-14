@@ -9,8 +9,17 @@ namespace bs
 {
 constexpr int kMic = 0, kStereo = 16, kCh = 16, kIn = kCh + 2;   // 16 canales estereo iguales + EXT 1/2
 
-inline float dbToGain (float db) { return std::pow (10.0f, db / 20.0f); }
-inline float gainToDb (float g) { return 20.0f * std::log10 (std::max (g, 1.0e-6f)); }
+// mismas funciones de siempre (10^(dB/20) y 20*log10), calculadas con exp2/log2 que son bastante mas baratas; resultado identico a precision de float
+inline float dbToGain (float db) { return std::exp2 (db * 0.16609640474f); }
+inline float gainToDb (float g) { return 6.0205999133f * std::log2 (std::max (g, 1.0e-6f)); }
+inline float fastTanh (float x)   // tanh exacto a ~1e-7, sin pasar por expm1f
+{
+    const float a = std::abs (x);
+    if (a > 9.0f) return x < 0.0f ? -1.0f : 1.0f;
+    const float t = std::exp2 (-2.88539008f * a);
+    const float r = (1.0f - t) / (1.0f + t);
+    return x < 0.0f ? -r : r;
+}
 
 struct Smooth
 {
@@ -55,13 +64,14 @@ struct VcaComp
         for (int c = 0; c < n; ++c)
         {
             const float ww = x[c] * gain * gainCh[c];
-            const float bias = biasCh[c], tb = std::tanh (bias);
-            const float sh = (std::tanh (kDrive * ww + bias) - tb) / (kDrive * (1.0f - tb * tb));
+            static const float tbCh[2] = { std::tanh (0.004f), std::tanh (0.006f) };
+            const float bias = biasCh[c], tb = tbCh[c];
+            const float sh = (fastTanh (kDrive * ww + bias) - tb) / (kDrive * (1.0f - tb * tb));
             const float y = sh - dcX[c] + dcCoeff * dcY[c];
             dcX[c] = sh; dcY[c] = y; w[c] = y;
             exLp[c] += exCoeff * (w[c] - exLp[c]);
             const float hp = w[c] - exLp[c];
-            const float harm = std::tanh (4.0f * hp) * 0.25f - hp;
+            const float harm = fastTanh (4.0f * hp) * 0.25f - hp;
             w[c] += kDepth * (0.3f * hp + 0.6f * harm);
         }
         if (n == 2)

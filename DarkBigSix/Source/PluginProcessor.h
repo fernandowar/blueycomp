@@ -88,6 +88,8 @@ private:
     bsfx::PingPongDelay delayFx;
     bsl::LoudMeter loud;
     int idleSamp[bs::kCh] {};
+    struct GCache { float k = 1.0e9f, g = 1.0f; float get (float db) { if (db != k) { k = db; g = bs::dbToGain (db); } return g; } };
+    GCache trimCache[bs::kCh], faderCache[bs::kCh];
     float pcPL[bs::kCh], pcPR[bs::kCh]; float pcAL[bs::kCh] {}, pcAR[bs::kCh] {}, pcBL[bs::kCh] {}, pcBR[bs::kCh] {};
     struct PanInit { PanInit (float* a, float* b) { for (int i = 0; i < bs::kCh; ++i) a[i] = b[i] = 99.0f; } } panInit { pcPL, pcPR };
     int gonioWr = 0;

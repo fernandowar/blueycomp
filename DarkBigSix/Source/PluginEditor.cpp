@@ -292,7 +292,7 @@ void BigSixAudioProcessorEditor::addKnob (const juce::String& id, const juce::St
     s.setDoubleClickReturnValue (true, reset);
     s.getProperties().set ("cap", (int) cap.getARGB());
     s.setLookAndFeel (&laf);
-    s.setPopupDisplayEnabled (true, true, this);
+    s.onValueChange = [this, &s] { showReadout (s); };
     addAndMakeVisible (s);
     k->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, id, s);
     s.setName (id);
@@ -376,7 +376,10 @@ void BigSixAudioProcessorEditor::addFader (const juce::String& id, int x, int y,
     s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     s.setDoubleClickReturnValue (true, 0.0);
     s.setLookAndFeel (&laf);
-    s.setPopupDisplayEnabled (true, true, this);
+    s.setName (id);
+    s.onValueChange = [this, &s] { showReadout (s); };
+    s.setVelocityBasedMode (true);   // arrastre mas firme: lento = ajuste fino, rapido = recorrido grande
+    s.setVelocityModeParameters (0.9, 1, 0.12, false);
     addAndMakeVisible (s);
     f->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, id, s);
     s.setBounds (x, y, w, h);
@@ -493,7 +496,17 @@ BigSixAudioProcessorEditor::BigSixAudioProcessorEditor (BigSixAudioProcessor& p)
     buildDyn();
     sizeIdx = juce::jlimit (0, 3, (int) processor.apvts.state.getProperty ("uiSize", 1));
     applySize (sizeIdx);
-    startTimerHz (30);
+    startTimerHz (60);
+}
+
+juce::Rectangle<int> BigSixAudioProcessorEditor::readoutRect() { return { kW - 700, Lay::barY - kShift, 480, kHd - Lay::barY }; }
+
+void BigSixAudioProcessorEditor::showReadout (juce::Slider& s)
+{
+    if (auto* p = processor.apvts.getParameter (s.getName()))
+        readout = p->getName (40) + "   " + p->getCurrentValueAsText();
+    readoutAge = 0;
+    repaint (readoutRect());
 }
 
 BigSixAudioProcessorEditor::~BigSixAudioProcessorEditor()
@@ -968,14 +981,15 @@ void BigSixAudioProcessorEditor::buildDyn()
 void BigSixAudioProcessorEditor::timerCallback()
 {
     if (! isVisible()) return;
+    if (readout.isNotEmpty() && ++readoutAge > 90) { readout = {}; repaint (readoutRect()); }
     using namespace Lay;
     auto upd = [] (float& shown, float& hld, int& age, float linv)
     {
         const float db = juce::Decibels::gainToDecibels (linv, -100.0f);
         // ataque instantaneo; caida lineal y suave (el pico llega por bloques: no se apaga entre bloques)
-        if (db > shown) shown = db; else shown = juce::jmax (db, shown - 1.1f);
+        if (db > shown) shown = db; else shown = juce::jmax (db, shown - 0.55f);
         if (db >= hld) { hld = db; age = 0; }
-        else if (++age > 30) hld = juce::jmax (shown, hld - 1.6f);
+        else if (++age > 60) hld = juce::jmax (shown, hld - 0.8f);
     };
     for (int c = 0; c < BigSixAudioProcessor::kCh; ++c)
         for (int k = 0; k < 2; ++k) upd (lvl[c][k], hold[c][k], holdAge[c][k], processor.chPeak[c][k].exchange (0.0f));
@@ -1008,12 +1022,12 @@ void BigSixAudioProcessorEditor::timerCallback()
         if (gonioIdle < 40) ++gonioFrame;
         // el numero PEAK se refresca cada 3 s con el pico maximo de esa ventana
         peakWin = juce::jmax (peakWin, juce::jmax (mainLvl[0], mainLvl[1]));
-        if (++peakTick >= 90) { peakTick = 0; peakHoldDb = peakWin; peakWin = -100.0f; }
-        corrS += 0.44f * (processor.phaseCorr.load() - corrS);
+        if (++peakTick >= 180) { peakTick = 0; peakHoldDb = peakWin; peakWin = -100.0f; }
+        corrS += 0.25f * (processor.phaseCorr.load() - corrS);
     }
     lufsMS = processor.lufsM.load(); lufsSS = processor.lufsS.load(); lufsIS = processor.lufsI.load(); tpS = processor.tpkMax.load();
-    for (int c = 0; c < BigSixAudioProcessor::kCh; ++c) { const float gr = processor.chGr[c].load(); grS[c] += (gr > grS[c] ? 0.96f : 0.64f) * (gr - grS[c]); }
-    { const float gr = processor.gGr.load(); gGrS += (gr > gGrS ? 0.96f : 0.64f) * (gr - gGrS); }
+    for (int c = 0; c < BigSixAudioProcessor::kCh; ++c) { const float gr = processor.chGr[c].load(); grS[c] += (gr > grS[c] ? 0.8f : 0.4f) * (gr - grS[c]); }
+    { const float gr = processor.gGr.load(); gGrS += (gr > gGrS ? 0.8f : 0.4f) * (gr - gGrS); }
 
     if ((++nameTick & 15) == 1)
     {
@@ -1151,6 +1165,7 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kHd - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68)); g.setFont (labelFont (12.0f));
     g.drawText ("v1.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kHd - barY)), juce::Justification::centredLeft, false);
+    if (readout.isNotEmpty()) { g.setColour (juce::Colour (0xffe9eaec)); g.setFont (labelFont (15.0f)); g.drawText (readout, juce::Rectangle<float> ((float) (kW - 700), (float) barY, 480.0f, (float) (kHd - barY)), juce::Justification::centredRight, false); }
     g.restoreState();
     {
         static const char* lab[4] = { "S", "M", "L", "FULL" };
