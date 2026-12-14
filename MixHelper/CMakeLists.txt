@@ -39,6 +39,7 @@ juce_add_plugin(MixHelper
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     VST3_CATEGORIES Fx Tools
+    NEEDS_WEBVIEW2 TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 # La interfaz completa (HTML + fuentes + imágenes embebidas) se arma con Design/build_ui.py
@@ -55,7 +56,6 @@ target_sources(MixHelper PRIVATE
 target_compile_definitions(MixHelper PUBLIC
     JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
-    JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(MixHelper

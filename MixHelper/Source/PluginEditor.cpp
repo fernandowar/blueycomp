@@ -4,6 +4,10 @@
 MixHelperAudioProcessorEditor::MixHelperAudioProcessorEditor (MixHelperAudioProcessor& p)
     : AudioProcessorEditor (&p),
       web (juce::WebBrowserComponent::Options{}
+               .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
+               .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2{}
+                                            .withUserDataFolder (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                                                     .getChildFile ("DarkShapeMixHelper")))
                .withResourceProvider ([] (const juce::String& url) { return getResource (url); })
                .withKeepPageLoadedWhenBrowserIsHidden())
 {
