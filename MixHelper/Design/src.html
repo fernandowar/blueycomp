@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Mix Helper</title>
+<style>
+@font-face{font-family:"PS2P";src:url(data:font/woff2;base64,__PS2P__) format("woff2");}
+@font-face{font-family:"VT";src:url(data:font/woff2;base64,__VT323__) format("woff2");}
+:root{
+  --bg:#07061a; --panel:#0d0b2b; --win-top:#2c3fb4; --win-bot:#0b1352;
+  --border:#e9e9f4; --gold:#f2c94c; --gold-d:#b8862b; --text:#f4f4ff; --dim:#9aa0d8;
+  --red:#e0453a; --cyan:#5fe3ff; --purple:#7d4fd6; --green:#6fe08a;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:960px;height:600px;overflow:hidden;background:var(--bg);user-select:none}
+body{font-family:"VT",monospace;color:var(--text);image-rendering:pixelated}
+#app{position:relative;width:960px;height:600px;background:
+  repeating-linear-gradient(0deg,rgba(255,255,255,.015) 0 2px,transparent 2px 4px),
+  radial-gradient(ellipse at 30% 0%,#1d1650 0%,var(--bg) 70%);}
+
+/* scanlines overlay */
+#app::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);z-index:50}
+
+/* ===== header ===== */
+header{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;
+  border-bottom:4px solid #000;box-shadow:0 2px 0 #2a2470;background:linear-gradient(#17124a,#0c0930)}
+.logo{font-family:"PS2P";font-size:22px;color:var(--gold);letter-spacing:2px;
+  text-shadow:3px 3px 0 #6b2a00,-1px -1px 0 #fff3b0}
+.logo span{color:var(--cyan);text-shadow:3px 3px 0 #0b3a6b}
+.by{font-family:"PS2P";font-size:8px;color:var(--dim);margin-top:6px;letter-spacing:1px}
+.stats{display:flex;gap:18px;font-family:"PS2P";font-size:9px;color:var(--text)}
+.stat{display:flex;align-items:center;gap:6px}
+#musicBtn{cursor:pointer;padding:6px 8px;border:2px solid var(--border);border-radius:4px;background:#0b1352;box-shadow:0 0 0 2px #000}
+#musicBtn:hover{filter:brightness(1.3)}
+#musicBtn.off{opacity:.55}
+#noteIco{width:14px;height:16px;image-rendering:pixelated}
+.bar{width:70px;height:10px;border:2px solid var(--border);background:#000;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0}
+.hp i{width:100%;background:linear-gradient(#8bff9c,#2fae4d)}
+.mp i{width:72%;background:linear-gradient(#9fd8ff,#2c74d8)}
+
+/* ===== main layout ===== */
+main{display:flex;gap:16px;padding:16px 18px 0 18px;height:544px}
+
+/* FF window */
+.win{position:relative;border:3px solid var(--border);border-radius:8px;
+  background:linear-gradient(var(--win-top),var(--win-bot));
+  box-shadow:0 0 0 3px #000,inset 0 0 0 2px #1a2580,inset 0 3px 0 2px rgba(255,255,255,.15),6px 6px 0 3px rgba(0,0,0,.5)}
+
+/* stage */
+#stage{width:300px;flex:none;display:flex;flex-direction:column;gap:12px}
+#stageWin{height:420px;padding:0;overflow:hidden;background:#000}
+#stageCanvas{width:294px;height:414px;display:block;image-rendering:pixelated}
+#nameplate{padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+.np-name{font-family:"PS2P";font-size:13px;color:var(--gold);text-shadow:2px 2px 0 #000}
+.np-class{font-size:20px;color:var(--cyan);text-shadow:2px 2px 0 #000}
+.np-lv{font-family:"PS2P";font-size:9px;color:var(--text);text-align:right;line-height:16px}
+
+/* right column */
+#right{flex:1;display:flex;flex-direction:column;gap:12px;min-width:0}
+.screen{display:none;flex-direction:column;gap:12px;height:100%}
+.screen.on{display:flex}
+
+/* dialogue */
+#dlg{padding:18px 22px 22px;min-height:132px}
+.speaker{font-family:"PS2P";font-size:11px;color:var(--gold);text-shadow:2px 2px 0 #000;margin-bottom:12px}
+.say{font-size:30px;line-height:32px;text-shadow:2px 2px 0 #000;min-height:64px}
+.caret{position:absolute;right:16px;bottom:10px;width:0;height:0;border-left:8px solid transparent;
+  border-right:8px solid transparent;border-top:10px solid var(--text);animation:bounce .6s steps(2) infinite}
+@keyframes bounce{50%{transform:translateY(4px)}}
+
+/* command menu */
+#menu{flex:1;padding:18px 26px;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:min-content;gap:6px 30px;align-content:start}
+.menu-title{grid-column:1/-1;font-family:"PS2P";font-size:10px;color:var(--dim);margin-bottom:10px;
+  border-bottom:2px dashed rgba(233,233,244,.3);padding-bottom:10px}
+.opt{position:relative;display:flex;align-items:center;gap:14px;padding:8px 8px 8px 34px;font-size:30px;
+  cursor:pointer;text-shadow:2px 2px 0 #000;border-radius:4px}
+.opt .ico{width:30px;height:30px;image-rendering:pixelated}
+.opt.sel{background:rgba(255,255,255,.08);color:var(--gold)}
+.opt.sel::before{content:"";position:absolute;left:2px;top:50%;width:24px;height:18px;margin-top:-9px;
+  background:var(--hand) no-repeat center/contain;image-rendering:pixelated;animation:poke .5s steps(2) infinite}
+@keyframes poke{50%{transform:translateX(4px)}}
+.hint{position:absolute;right:16px;bottom:12px;font-family:"PS2P";font-size:8px;color:var(--dim)}
+
+/* ask button + ask screen */
+#askBtn{grid-column:1/-1;margin-top:14px;font-family:"PS2P";font-size:11px;padding:14px;text-align:center;cursor:pointer;
+  border:3px solid #fff3b0;border-radius:6px;background:linear-gradient(#f2c94c,#b8862b);color:#1a1030;box-shadow:0 0 0 2px #000,4px 4px 0 2px rgba(0,0,0,.5);
+  text-shadow:1px 1px 0 #fff3b0}
+#askBtn.sel,#askBtn:hover{filter:brightness(1.15);outline:3px dashed #fff;outline-offset:3px}
+#askRow{padding:12px 14px;display:flex;gap:10px;align-items:center}
+#askInput{flex:1;font-family:"VT";font-size:26px;color:var(--text);background:#05082e;border:3px solid var(--border);border-radius:4px;
+  padding:6px 10px;outline:none;box-shadow:inset 3px 3px 0 rgba(0,0,0,.5);caret-color:var(--gold)}
+#askInput::placeholder{color:#6a70a8}
+#askGo{font-family:"PS2P";font-size:10px;padding:12px 12px;border:3px solid #fff3b0;border-radius:6px;cursor:pointer;
+  background:linear-gradient(#f2c94c,#b8862b);color:#1a1030;box-shadow:0 0 0 2px #000}
+#askGo:hover{filter:brightness(1.15)}
+#askCount{font-family:"PS2P";font-size:8px;color:var(--dim);width:52px;text-align:right}
+#chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:18px;padding:2px 9px;border:2px solid rgba(233,233,244,.5);border-radius:4px;background:rgba(11,19,82,.8);cursor:pointer;color:var(--dim);box-shadow:0 0 0 2px #000}
+.chip:hover{color:var(--gold);border-color:var(--gold)}
+#askBody{flex:1;min-height:0;padding:16px 10px 16px 20px;display:flex;gap:16px}
+#askText{flex:1;overflow-y:auto;padding-right:10px}
+#askText::-webkit-scrollbar{width:10px}
+#askText::-webkit-scrollbar-thumb{background:var(--border);border:2px solid #000}
+#askText::-webkit-scrollbar-track{background:rgba(0,0,0,.35)}
+#askSlotCol{width:230px;flex:none;display:flex;flex-direction:column;gap:10px}
+.qline{font-size:20px;color:var(--dim);margin-bottom:10px;text-shadow:2px 2px 0 #000}
+.qline b{color:var(--cyan);font-weight:normal}
+/* answer screen */
+#ansHead{padding:14px 20px;display:flex;align-items:center;gap:16px}
+#ansHead .ico{width:42px;height:42px;image-rendering:pixelated}
+#ansTitle{font-family:"PS2P";font-size:16px;color:var(--gold);text-shadow:2px 2px 0 #000}
+#ansSay{font-size:23px;line-height:24px;color:var(--text);text-shadow:2px 2px 0 #000;margin-top:6px}
+#tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{font-family:"PS2P";font-size:9px;padding:9px 12px;border:3px solid var(--border);border-radius:6px;
+  background:#0b1352;color:var(--dim);cursor:pointer;box-shadow:0 0 0 2px #000}
+.tab.on{background:var(--gold);color:#1a1030;border-color:#fff3b0}
+#ansBody{flex:1;min-height:0;padding:16px 10px 16px 20px;display:flex;gap:16px}
+#ansText{flex:1;overflow-y:auto;padding-right:10px}
+#ansText::-webkit-scrollbar{width:10px}
+#ansText::-webkit-scrollbar-thumb{background:var(--border);border:2px solid #000}
+#ansText::-webkit-scrollbar-track{background:rgba(0,0,0,.35)}
+.sec{margin-bottom:16px}
+.sec h3{font-family:"PS2P";font-size:10px;margin-bottom:8px;display:flex;align-items:center;gap:8px;text-shadow:2px 2px 0 #000}
+.sec h3 b{display:inline-block;width:10px;height:10px;box-shadow:2px 2px 0 #000}
+.sec.eq h3{color:var(--cyan)} .sec.eq h3 b{background:var(--cyan)}
+.sec.comp h3{color:var(--green)} .sec.comp h3 b{background:var(--green)}
+.sec.tip h3{color:#ff9de0} .sec.tip h3 b{background:#ff9de0}
+.sec.quest h3{color:var(--gold)} .sec.quest h3 b{background:var(--gold)}
+.sec ul{list-style:none}
+.sec li{font-size:22px;line-height:24px;padding-left:20px;position:relative;text-shadow:2px 2px 0 #000}
+.sec li::before{content:"";position:absolute;left:4px;top:9px;width:6px;height:6px;background:var(--text);box-shadow:2px 2px 0 #000}
+.sec li.or{padding-left:0;margin-top:6px;color:var(--dim)}
+.sec li.or::before{display:none}
+.sec li em{font-style:normal;color:var(--gold)}
+.sec p{font-size:22px;line-height:24px;text-shadow:2px 2px 0 #000}
+.sec.quest{border:2px dashed var(--gold);padding:10px 12px;border-radius:4px;background:rgba(242,201,76,.07)}
+#imgSlot{width:190px;flex:none;display:flex;flex-direction:column;gap:10px}
+.slot{flex:1;border:3px dashed rgba(233,233,244,.45);border-radius:6px;background:
+  repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 8px,transparent 8px 16px);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:10px}
+.slot .q{font-family:"PS2P";font-size:28px;color:rgba(233,233,244,.5)}
+.slot span{font-family:"PS2P";font-size:8px;line-height:13px;color:var(--dim)}
+#imgSlot{width:230px}
+.shot{flex:1;min-height:0;border:3px solid var(--border);border-radius:6px;background:#000;box-shadow:0 0 0 2px #000;
+  display:flex;flex-direction:column;cursor:zoom-in;overflow:hidden;position:relative}
+.shot img{flex:1;min-height:0;width:100%;object-fit:contain;image-rendering:auto;display:block}
+.shot .cap{font-family:"PS2P";font-size:7px;line-height:11px;color:var(--gold);background:#0b1352;padding:6px;text-align:center;border-top:2px solid var(--border)}
+.shot:hover{filter:brightness(1.12)}
+#zoom{position:absolute;inset:0;background:rgba(4,3,16,.92);z-index:60;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;cursor:zoom-out}
+#zoom.on{display:flex}
+#zoom img{max-height:520px;max-width:900px;border:3px solid var(--border);border-radius:6px;box-shadow:0 0 0 3px #000,8px 8px 0 3px rgba(0,0,0,.6)}
+#zoom div{font-family:"PS2P";font-size:9px;color:var(--dim)}
+#back,.backBtn{font-family:"PS2P";font-size:10px;padding:12px;border:3px solid var(--border);border-radius:6px;
+  background:linear-gradient(var(--win-top),var(--win-bot));color:var(--text);cursor:pointer;box-shadow:0 0 0 2px #000;text-align:center}
+#back:hover,.backBtn:hover,.tab:hover{filter:brightness(1.25)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div>
+      <div class="logo">MIX <span>HELPER</span></div>
+      <div class="by">DARK SHAPE STUDIOS · GUIA DE MEZCLA</div>
+    </div>
+    <div class="stats">
+      <div class="stat" id="musicBtn" title="Música de fondo"><canvas id="noteIco" width="7" height="8"></canvas><span id="musicLbl">MUSICA ON</span></div>
+      <div class="stat">HP <div class="bar hp"><i></i></div></div>
+      <div class="stat">MP <div class="bar mp"><i></i></div></div>
+    </div>
+  </header>
+
+  <main>
+    <section id="stage">
+      <div class="win" id="stageWin"><canvas id="stageCanvas" width="98" height="138"></canvas></div>
+      <div class="win" id="nameplate">
+        <div><div class="np-name">DARKY</div><div class="np-class">Mago del Mix</div></div>
+        <div class="np-lv">LV 99<br>MIX/MASTER</div>
+      </div>
+    </section>
+
+    <section id="right">
+      <!-- SCREEN 1: selección -->
+      <div class="screen on" id="scrMenu">
+        <div class="win" id="dlg">
+          <div class="speaker">DARKY</div>
+          <div class="say" id="sayText"></div>
+          <div class="caret"></div>
+        </div>
+        <div class="win" id="menu">
+          <div class="menu-title">ELIGE TU INSTRUMENTO</div>
+        </div>
+      </div>
+
+      <!-- SCREEN 3: pregúntame -->
+      <div class="screen" id="scrAsk">
+        <div class="win" id="askHead" style="padding:14px 20px">
+          <div class="speaker" style="margin-bottom:8px">DARKY</div>
+          <div id="askSay" style="font-size:24px;line-height:26px;text-shadow:2px 2px 0 #000;min-height:52px"></div>
+        </div>
+        <div class="win" id="askRow">
+          <input id="askInput" maxlength="120" placeholder="Ej: ¿cómo comprimo la voz?" autocomplete="off" spellcheck="false">
+          <div id="askCount">0/120</div>
+          <div id="askGo">PREGUNTAR</div>
+        </div>
+        <div id="chips"></div>
+        <div class="win" id="askBody">
+          <div id="askText"></div>
+          <div id="askSlotCol">
+            <div id="askSlot" style="flex:1;min-height:0;display:flex"></div>
+            <div class="backBtn" id="askBack">◀ VOLVER</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SCREEN 2: respuesta -->
+      <div class="screen" id="scrAns">
+        <div class="win" id="ansHead">
+          <canvas class="ico" id="ansIco" width="10" height="10"></canvas>
+          <div style="flex:1;min-width:0">
+            <div id="ansTitle"></div>
+            <div id="ansSay"></div>
+          </div>
+        </div>
+        <div id="tabs"></div>
+        <div class="win" id="ansBody">
+          <div id="ansText"></div>
+          <div id="imgSlot">
+            <div id="slotWrap" style="flex:1;min-height:0;display:flex"></div>
+            <div id="back">◀ VOLVER</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div id="zoom"><img id="zoomImg"><div id="zoomCap"></div></div>
+</div>
+
+<script>
+/* ================= CONTENIDO (basado en el skill de mezcla) ================= */
+const DATA = {
+  bateria:{name:"Batería", say:"Ecualiza antes de comprimir. Ratio siempre 3:1 y todo en contexto.",
+    parts:{
+      KICK:{eq:["<em>60 Hz</em> → cuerpo","<em>8 kHz</em> → definición","<em>800 Hz</em> → cortar para limpiar"],
+        comp:["Compresor VCA (ej. SSL E Channel)","Ratio <em>3:1</em>","Ataque lento <em>30 ms</em>","Release rápido <em>100 ms</em>","Comprime entre <em>3 y 9 dB</em>"],
+        tip:"Los movimientos de EQ van drásticos, de 8 a 15 dB. Si mueves 1 dB y no escuchas nada, no estás en contexto.",
+        quest:"Pon el SSL en el kick, sube 60 Hz y 8 kHz, corta 800 Hz y compara con tu referencia."},
+      SNARE:{eq:["<em>200 Hz</em> → cuerpo","<em>3–4 kHz</em> → presencia","<em>8 kHz</em> → definición"],
+        comp:["Similar al kick, compresor <em>VCA</em>","Ratio <em>3:1</em>","Ataque <em>rápido-medio</em>, release rápido","Comprime <em>1 a 3 dB</em>"],
+        tip:"La presencia en 3–4 kHz es lo que hace que la caja corte la mezcla. Escúchala con todo sonando.",
+        quest:"Busca el punto exacto de presencia entre 3 y 4 kHz con la batería completa sonando."},
+      TOMS:{eq:["Igual que el kick","Cuerpo entre <em>60 y 150 Hz</em> según el tom","<em>8 kHz</em> → definición","<em>800 Hz</em> → cortar"],
+        comp:["VCA, igual que kick y snare","Ratio <em>3:1</em>","Ataque lento, release rápido"],
+        tip:"Tom de piso más abajo (cerca de 60 Hz), toms de rack más arriba (hacia 150 Hz).",
+        quest:"Barre el cuerpo de cada tom entre 60 y 150 Hz hasta que cada uno tenga su espacio."},
+      OVERHEADS:{eq:["High-pass de <em>100 a 300 Hz</em>","Cortar un poco en <em>300–500 Hz</em>","Hi-shelf suave en <em>4 kHz</em>"],
+        comp:["Compresión <em>rápida</em>","Comprime <em>1 a 3 dB</em>"],
+        tip:"Los overheads son los platos y la imagen del kit. El low end ya lo dan el kick y los toms.",
+        quest:"Filtra entre 100 y 300 Hz y compara: el kit debería quedar más limpio sin perder brillo."},
+      ROOMS:{eq:["High-pass hasta <em>100 Hz</em>","Lo demás igual que los overheads","Corte en <em>300–500 Hz</em>, brillo en <em>4 kHz</em>"],
+        comp:["Ataque <em>medio o lento</em>","Compresión <em>suave</em>"],
+        tip:"El room le da tamaño a la batería. Súbelo de a poco hasta que lo sientas y luego bájalo un pelo.",
+        quest:"Mete el room por debajo de la batería y compara con y sin él en el coro."}
+    }},
+  bajo:{name:"Bajo", say:"El bajo es muy dinámico. Trabaja siempre con el DI y un SansAmp.",
+    parts:{
+      BAJO:{eq:["<em>60 Hz</em> → cuerpo (si puedes, dale cuerpo desde el amplificador)","<em>800 Hz – 2 kHz</em> → definición","Filtrar agudos desde <em>4–5 kHz</em> hacia arriba"],
+        comp:["Compresor del <em>Dark 4K</em> en <em>Fast o Med</em>","Comprime <em>1 a 5 dB</em>","§También prueba:","Compresor tipo <em>FET</em> (CLA-76): ataque lento, release rápido, <em>5 a 7 dB</em>"],
+        tip:"El SansAmp corrige el cuerpo desde la fuente. No le pidas al EQ lo que tiene que hacer el ampli.",
+        quest:"Pon el SansAmp en el DI, comprime 1 a 5 dB con el Dark 4K y revisa que el bajo se escuche parejo en todo el tema."}
+    }},
+  guitarra:{name:"Guitarra", say:"Filtra arriba y abajo y define los medios. Ahí vive la guitarra.",
+    parts:{
+      "ELÉCTRICA":{eq:["High-pass desde <em>80 Hz</em>","Low-pass desde <em>10 kHz</em>","<em>800 Hz – 1 kHz</em> → definir los medios","<em>8 kHz</em> → brillo, definición y aire"],
+        comp:["Con el compresor del <em>Dark 4K</em>: ataque rápido o medio, <em>1 o 2 dB</em>","§Si no, prueba estas opciones:","Opción 1: <em>LA-3A</em>, comprime 2–5 dB","Opción 2: <em>multibanda</em> (C4 o Pro-MB) si hay muchos palm mutes o exceso de graves","Trabaja la multibanda en <em>200–300 Hz</em>"],
+        tip:"En rock y metal, si los palm mutes se comen la mezcla, la multibanda en 200–300 Hz te salva.",
+        quest:"Filtra 80 Hz y 10 kHz, define en 800 Hz–1 kHz y revisa los palm mutes con la multibanda."},
+      "ACÚSTICA":{eq:["High-pass según el arreglo","Define medios y brillo en contexto"],
+        comp:["Con el compresor del <em>Dark 4K</em>: ataque rápido o medio, <em>1 o 2 dB</em>","§Si no, prueba esta opción:","Generalmente con el <em>LA-3A</em> es suficiente"],
+        tip:"Menos es más. Si estás agregando mucho, el problema está en otro lado.",
+        quest:"Empieza con el Dark 4K en 1–2 dB. Si no te convence, prueba un LA-3A en 2–5 dB. Siempre dentro del arreglo, nunca en solo."}
+    }},
+  voz:{name:"Voz", say:"En la voz lo más importante es la compresión. Prueba varios compresores.",
+    parts:{
+      VOZ:{eq:["High-pass hasta <em>100 Hz</em>","<em>2 kHz</em> → definición (muy importante)","<em>8 kHz</em> → aire (en contexto)"],
+        comp:["Con el <em>Dark 4K</em>: ataque <em>Fast o Med</em>, <em>1 a 3 dB</em>","§Si no, prueba estas opciones:","FET (CLA-76): ataque lento, release rápido, ratio <em>4</em>. Juega con el ataque","Opto (LA-2A): <em>3–5 dB</em>. Más agresivo: <em>8–10 dB</em>"],
+        tip:"Fresh Air ayuda con el aire, sobre todo en música urbana. Saturación sutil suma presencia. Un limitador o Fairchild a velocidad 1 al final también ayuda.",
+        quest:"Comprime 1–3 dB con el Dark 4K, realza 2 kHz con la pista completa y compara con tu referencia."}
+    }},
+  piano:{name:"Piano", say:"Sencillo. El piano generalmente no pelea tanto en el mix.",
+    parts:{
+      PIANO:{eq:["Solo filtrar entre <em>60 y 100 Hz</em> (high-pass)"],
+        comp:["Ataque <em>rápido</em> para que se meta mejor en el mix"],
+        tip:"No compliques lo que no necesita ser complicado.",
+        quest:"Filtra hasta donde no pierdas cuerpo (60–100 Hz) y comprime con ataque rápido."}
+    }},
+  synth:{name:"Synth", say:"Igual que el piano: filtra, comprime rápido y a otra cosa.",
+    parts:{
+      SYNTH:{eq:["Solo filtrar entre <em>60 y 100 Hz</em> (high-pass)"],
+        comp:["Ataque <em>rápido</em> para que se meta mejor en el mix"],
+        tip:"Si un synth se come el low end, el filtro es tu primer movimiento antes de cualquier otra cosa.",
+        quest:"Filtra cada synth entre 60 y 100 Hz y escucha cuánto se limpia el bajo y el kick."}
+    }}
+};
+/*__IMGS__*/
+const PART_IMG={KICK:"kick",SNARE:"snare",TOMS:"toms",OVERHEADS:"oh",ROOMS:"room",BAJO:"bajo","ELÉCTRICA":"guitarra","ACÚSTICA":"guitarra",VOZ:"voz",PIANO:"keys",SYNTH:"keys"};
+const ORDER=["bateria","bajo","guitarra","voz","piano","synth"];
+const SEC_NAMES={ "GAIN STAGING":["NIVELES","POR QUÉ"],"REGLAS DE ORO":["REGLAS","EN LA MEZCLA"],
+  REVERB:["CÓMO USARLO","PLUGINS"],MASTER:["CADENA BÁSICA","LOUDNESS"] };
+
+/* ================= PIXEL HELPERS ================= */
+const px=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+function drawSprite(ctx,rows,pal,ox,oy,s=1){
+  rows.forEach((r,y)=>{[...r].forEach((c,x)=>{ if(c===" "||c===".")return;
+    ctx.fillStyle=pal[c]; ctx.fillRect(ox+x*s,oy+y*s,s,s);});});
+}
+function spriteURL(rows,pal,scale=1){
+  const w=Math.max(...rows.map(r=>r.length)),h=rows.length,c=document.createElement("canvas");
+  c.width=w*scale;c.height=h*scale;drawSprite(c.getContext("2d"),rows,pal,0,0,scale);return c.toDataURL();
+}
+
+/* hand cursor (FF style) */
+const HAND=["  KKKKKK     ","KKWWWWWWKKKKK","KWWWWWWWWWWWK","KWWWWWWKKKKKK","KWWWWWWWWWK  ","KwWWWWWKKK   ","KwwWWWWWWK   ","KwwwwWKKK    "," KKKKKK      "];
+const HPAL={K:"#000",W:"#fff",w:"#b9bdd6"};
+
+/* instrument icons 10x10 */
+const ICONS={
+ bateria:["  KKKKKK  "," KWWWWWWK ","KWwwwwwwWK","KRKRRRRKRK","KRRKRRKRRK","KRRRKKRRRK","KRRKRRKRRK","KRKRRRRKRK"," KKKKKKKK ","          "],
+ bajo:["       KK ","      KYK ","     KYK  ","    KYK   ","  KKYK    "," KRRRK    ","KRRWRK    ","KRRRRK    "," KRRK     ","  KK      "],
+ guitarra:["        KK","       KYK","      KYK ","  KK KYK  "," KOOKYK   ","KOOOWK    ","KOOWOOK   ","KOOOOOK   "," KOOOK    ","  KKK     "],
+ voz:["   KKKK   ","  KwWWwK  ","  KWwwWK  ","  KwWWwK  ","  KWwwWK  ","   KKKK   ","K   KK   K"," K  KK  K ","  KKKKKK  ","    KK    "],
+ piano:["KKKKKKKKKK","KWKKWKKKWK","KWKKWKKKWK","KWKKWKKKWK","KWWKWWKWWK","KWWKWWKWWK","KWWKWWKWWK","KWWKWWKWWK","KKKKKKKKKK","          "],
+ synth:["KKKKKKKKKK","KPPPPPPPPK","KPCPPCCPPK","KPPPPPPPPK","KKKKKKKKKK","KWKWKWKWKK","KWKWKWKWKK","KWWWWWWWWK","KKKKKKKKKK","          "],
+ otros:["   KKKK   ","  KYYYYK  "," KYKKKKYK ","  KK  KYK ","     KYK  ","    KYK   ","    KYK   ","     KK   ","    KYK   ","     K    "]
+};
+const IPAL={K:"#000",W:"#f4f4ff",w:"#b9bdd6",R:"#e0453a",Y:"#f2c94c",O:"#d77a2a",P:"#7d4fd6",C:"#5fe3ff"};
+
+/* ================= DARKY (sprite original) ================= */
+const DARKY=[
+"               KK",
+"              KhHK",
+"             KhHHK",
+"            KhHHK",
+"           KhHHHK",
+"          KhHYHHK",
+"          KhYYYHK",
+"         KhHHYHHHK",
+"        KhHHHHHHHHK",
+"      KKGGGGGGGGGGKK",
+"    KKHHHHHHHHHHHHHHKK",
+"    KKKKKKKKKKKKKKKKKK",
+"      KBBBBBBBBBBBBK",
+"     KBBBbBBBBBBbBBBK",
+"    KPKBBbBBBBBBbBBKPK",
+"    KPKBSBBSSSSBBSBKPK",
+"    KPKBSwESSSSwESBKPK",
+"      KBSSSSsSSSSSBK",
+"      KBXSSSMMSSSXBK",
+"       KXXSSSSSSXXK",
+"        KXXXXXXXXK",
+"       KRRKSSSSKRRK",
+"      KRrRRKKKKRRRrRK",
+"     KRrRRRRRRRRRRRrRK",
+"     KRrRRRWWWWWRRRrRK",
+"    KRrRRRRWKWKWRRRRrRK",
+"    KRrRRRRWWWWWRRRRrRK",
+"   KRrRRRRRRRRRRRRRRRrRK",
+"  KRrRRRRRRRRRRRRRRRRRrRK",
+"  KYYYYYYYYYYYYYYYYYYYYYK",
+"  KKKKKKKKKKKKKKKKKKKKKKK"
+];
+const STAFF=["  KKK"," KcCCK","KcCWCCK","KCCCCCK"," KcCCK","  KKK",
+  ..."  KTK|".repeat(14).split("|").filter(Boolean)," KSSK"," KSSK",..."  KTK|".repeat(8).split("|").filter(Boolean),"  KKK"];
+const DPAL={K:"#05040f",H:"#3b1f6b",h:"#6a3fb5",Y:"#f2c94c",G:"#f2c94c",S:"#d9a37a",s:"#b07a55",E:"#1a0f08",w:"#efe4d8",
+  B:"#14111c",b:"#3a3348",X:"#7a5644",M:"#b5706a",W:"#e8e8f0",R:"#1e1b2c",r:"#3e3858",P:"#e0453a",T:"#8a5a2b",C:"#5fe3ff",c:"#2a9fd0"};
+
+/* ================= STAGE (castle night) ================= */
+const cv=document.getElementById("stageCanvas"),cx=cv.getContext("2d");
+const W=cv.width,H=cv.height;
+const stars=Array.from({length:40},()=>({x:Math.random()*W|0,y:Math.random()*70|0,p:Math.random()*6}));
+let sparks=[];
+function castle(){
+  cx.fillStyle="#140f3a";
+  // far towers
+  [[2,70,14,40],[18,82,10,30],[60,64,12,46],[76,76,20,34],[88,58,10,52]].forEach(([x,y,w,h])=>{
+    cx.fillRect(x,y,w,h); for(let i=0;i<w;i+=4)cx.fillRect(x+i,y-3,2,3);});
+  cx.fillStyle="#f2c94c"; [[6,80],[64,74],[91,68],[80,86]].forEach(([x,y])=>cx.fillRect(x,y,2,3));
+  // ground
+  cx.fillStyle="#0a0826";cx.fillRect(0,110,W,28);
+  cx.fillStyle="#1d1650";for(let x=0;x<W;x+=8){cx.fillRect(x,110,6,2);cx.fillRect(x+4,118,6,2);cx.fillRect(x,126,6,2);}
+}
+function frame(t){
+  const g=cx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#0a0726");g.addColorStop(.6,"#2a1a5e");g.addColorStop(1,"#4b2a6a");
+  cx.fillStyle=g;cx.fillRect(0,0,W,H);
+  stars.forEach(s=>{cx.fillStyle=((t/400+s.p)|0)%3?"#9aa0d8":"#fff";cx.fillRect(s.x,s.y,1,1);});
+  // moon
+  cx.fillStyle="#fff3b0";cx.fillRect(70,10,14,14);cx.fillRect(68,12,18,10);cx.fillRect(72,8,10,18);
+  cx.fillStyle="#e8d98a";cx.fillRect(74,14,3,3);cx.fillRect(79,19,2,2);
+  castle();
+  const bob=((t/450)|0)%2;
+  // shadow
+  const DX=21,DY=50-bob*2;
+  cx.fillStyle="rgba(0,0,0,.45)";cx.fillRect(DX+4,112,50,3);
+  drawSprite(cx,DARKY,DPAL,DX,DY,2);
+  drawSprite(cx,STAFF,DPAL,DX+40,DY,2);
+  if(((t/2600)|0)%4===0 && (t%2600)<140){cx.fillStyle=DPAL.S;cx.fillRect(DX+18,DY+32,4,2);cx.fillRect(DX+30,DY+32,4,2);cx.fillStyle=DPAL.E;cx.fillRect(DX+18,DY+33,4,1);cx.fillRect(DX+30,DY+33,4,1);}
+  const ox=DX+47,oy=DY+5, pulse=(Math.sin(t/250)+1)/2;
+  cx.fillStyle=`rgba(95,227,255,${.12+pulse*.22})`;cx.fillRect(ox-9,oy-7,19,15);cx.fillRect(ox-7,oy-9,15,19);
+  if(Math.random()<.3)sparks.push({x:ox+(Math.random()*16-8),y:oy+(Math.random()*10-5),l:34});
+  sparks=sparks.filter(s=>s.l-->0);
+  sparks.forEach(s=>{s.y-=.3;cx.fillStyle=s.l>15?"#fff":"#5fe3ff";cx.fillRect(s.x|0,s.y|0,1,1);});
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ================= UI LOGIC ================= */
+document.documentElement.style.setProperty("--hand",`url(${spriteURL(HAND,HPAL,2)})`);
+const menu=document.getElementById("menu");let sel=0;
+ORDER.forEach((k,i)=>{
+  const d=document.createElement("div");d.className="opt";d.dataset.i=i;
+  d.innerHTML=`<img class="ico" src="${spriteURL(ICONS[k],IPAL,3)}"><span>${DATA[k].name}</span>`;
+  d.onmouseenter=()=>setSel(i);d.onclick=()=>openInst(k);menu.appendChild(d);
+});
+const hint=document.createElement("div");hint.className="hint";hint.textContent="FLECHAS: MOVER · ENTER: ELEGIR";menu.appendChild(hint);
+var setSel=function(i){sel=(i+ORDER.length)%ORDER.length;document.querySelectorAll(".opt").forEach((o,j)=>o.classList.toggle("sel",j===sel));}
+setSel(0);
+
+let typing;
+function type(el,txt,speed=28){clearInterval(typing);el.textContent="";let i=0;
+  typing=setInterval(()=>{el.textContent=txt.slice(0,++i);if(i>=txt.length)clearInterval(typing);},speed);}
+type(document.getElementById("sayText"),"¡Hola! ¿Qué instrumento quieres mezclar?");
+
+let cur=null;
+function openInst(k){
+  cur=k;const d=DATA[k];
+  document.getElementById("scrMenu").classList.remove("on");document.getElementById("scrAns").classList.add("on");
+  const ic=document.getElementById("ansIco");const c2=ic.getContext("2d");c2.clearRect(0,0,10,10);drawSprite(c2,ICONS[k],IPAL,0,0,1);
+  document.getElementById("ansTitle").textContent=px(d.name.toUpperCase());
+  type(document.getElementById("ansSay"),d.say,20);
+  const tabs=document.getElementById("tabs");tabs.innerHTML="";
+  const keys=Object.keys(d.parts);
+  tabs.style.display=keys.length>1?"flex":"none";
+  keys.forEach((p,i)=>{const t=document.createElement("div");t.className="tab";t.textContent=px(p);t.dataset.k=p;t.onclick=()=>showPart(p);tabs.appendChild(t);});
+  showPart(keys[0]);
+}
+function showPart(p){
+  const part=DATA[cur].parts[p];const names=(SEC_NAMES[p]||["EQ","COMPRESION"]).map(px);
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.dataset.k===p));
+  const li=a=>a.map(x=>x[0]==="§"?`<li class="or">${x.slice(1)}</li>`:`<li>${x}</li>`).join("");
+  document.getElementById("ansText").innerHTML=`
+   <div class="sec eq"><h3><b></b>${names[0]}</h3><ul>${li(part.eq)}</ul></div>
+   <div class="sec comp"><h3><b></b>${names[1]}</h3><ul>${li(part.comp)}</ul></div>
+   <div class="sec tip"><h3><b></b>TIP DE DARKY</h3><p>${part.tip}</p></div>
+   <div class="sec quest"><h3><b></b>MISION</h3><p>${part.quest}</p></div>`;
+  document.getElementById("ansText").scrollTop=0;
+  const w=document.getElementById("slotWrap"),key=PART_IMG[p];
+  if(key&&IMGS[key]){
+    const cap=`DARK 4K · ${px(p)}`;
+    w.innerHTML=`<div class="shot"><img src="${IMGS[key]}"><div class="cap">${cap}<br><span style="color:var(--dim)">CLICK PARA AMPLIAR</span></div></div>`;
+    w.firstChild.onclick=()=>{document.getElementById("zoomImg").src=IMGS[key];document.getElementById("zoomCap").textContent=cap+" · CLICK PARA CERRAR";document.getElementById("zoom").classList.add("on");};
+  } else w.innerHTML=`<div class="slot"><div class="q">?</div><span>IMAGEN<br>PROXIMAMENTE</span></div>`;
+}
+document.getElementById("zoom").onclick=()=>document.getElementById("zoom").classList.remove("on");
+function goBack(){document.getElementById("scrAns").classList.remove("on");document.getElementById("scrMenu").classList.add("on");
+  type(document.getElementById("sayText"),"¿Qué otro instrumento quieres mezclar?");}
+document.getElementById("back").onclick=goBack;
+document.addEventListener("keydown",e=>{
+  const onMenu=document.getElementById("scrMenu").classList.contains("on");
+  if(onMenu){
+    if(e.key==="ArrowDown")setSel(sel+2); else if(e.key==="ArrowUp")setSel(sel-2);
+    else if(e.key==="ArrowRight")setSel(sel+1); else if(e.key==="ArrowLeft")setSel(sel-1);
+    else if(e.key==="Enter"){sel===ORDER.length?openAsk():openInst(ORDER[sel]);}
+  } else if(document.getElementById("scrAsk").classList.contains("on")){ if(e.key==="Escape")goBackAsk(); }
+  else if(e.key==="Escape"||e.key==="Backspace")goBack();
+});
+
+/* ================= PREGÚNTAME LO QUE QUIERAS (motor local con el conocimiento del skill) ================= */
+const askBtn=document.createElement("div");askBtn.id="askBtn";askBtn.textContent="✦ PREGUNTAME LO QUE QUIERAS ✦";
+menu.insertBefore(askBtn,hint);askBtn.onclick=openAsk;askBtn.onmouseenter=()=>setSel(ORDER.length);
+const _setSel=setSel;
+setSel=function(i){const n=ORDER.length+1;sel=(i+n)%n;document.querySelectorAll(".opt").forEach((o,j)=>o.classList.toggle("sel",j===sel));askBtn.classList.toggle("sel",sel===ORDER.length);};
+const norm=t=>px(t.toLowerCase()).replace(/[¿?¡!.,;:()"]/g," ").replace(/\s+/g," ").trim();
+
+// instrumento -> [dataKey, parte, imagen]
+const INST=[
+ {k:["kick","bombo","bassdrum","bd"],d:"bateria",p:"KICK"},
+ {k:["snare","caja","redoblante","tarola"],d:"bateria",p:"SNARE"},
+ {k:["tom","toms","timbal","floor"],d:"bateria",p:"TOMS"},
+ {k:["overhead","overheads","oh","platos","plato","hihat","hi hat","hat","crash","ride"],d:"bateria",p:"OVERHEADS"},
+ {k:["room","rooms","ambiente","sala"],d:"bateria",p:"ROOMS"},
+ {k:["bajo","bass","di","sansamp"],d:"bajo",p:"BAJO"},
+ {k:["acustica","acustico"],d:"guitarra",p:"ACÚSTICA"},
+ {k:["guitarra","guitarras","gtr","electrica","palm mute","palm","distorsion"],d:"guitarra",p:"ELÉCTRICA"},
+ {k:["voz","voces","vocal","vocales","cantante","vox","acapella","coros"],d:"voz",p:"VOZ"},
+ {k:["piano","pianos","teclado","keys","rhodes"],d:"piano",p:"PIANO"},
+ {k:["synth","synths","sintetizador","pad","pads","lead"],d:"synth",p:"SYNTH"},
+ {k:["bateria","drums","batera","drum"],d:"bateria",p:"_ALL"},
+];
+const WANT_EQ=["eq","ecualiz","ecualizacion","frecuencia","frecuencias","hz","khz","grave","graves","agudo","agudos","brillo","cuerpo","aire","medios","filtro","filtrar","high pass","highpass","low pass","corte","cortar","definicion","presencia","limpi","barro"];
+const WANT_COMP=["compres","comp","comprimo","comprimir","ataque","attack","release","ratio","threshold","dinamica","fet","opto","vca","cla","la-2a","la2a","1176","punch","pegar"];
+const has=(q,arr)=>arr.some(w=>(" "+q+" ").includes(" "+w)||q.includes(w)&&w.length>4);
+
+const TOPICS=[
+ {k:["beat","beats","instrumental","pista","beatstars","youtube","type beat","typebeat","pistas"],
+  title:"BEAT",say:"¿Beat comprado en BeatStars o YouTube? Ya viene mezclado y masterizado. No le hagas mucho.",
+  secs:[["BEAT COMPLETO",["Comprado en <em>BeatStars o YouTube</em>: ya viene <em>mezclado y masterizado</em>: no le hagas mucho","Bájalo a <em>-6 dB</em>","Usa el método del <em>limitador de mastering</em> como los pros"]],
+        ["BEAT SIN MEZCLAR",["Mezcla cada pieza por separado","Pregúntame por cada pieza individual: kick, snare, bajo, synth..."]]],
+  quest:"Baja el beat a -6 dB y termina con el limitador de mastering. Si viene por pistas, pregúntame pieza por pieza."},
+ {k:["gain staging","gain","staging","nivel de entrada","niveles","-12","-6","entrada","headroom","clip","clipea","clipping"],
+  title:"GAIN STAGING",say:"Esto es fundamental. Sin gain staging, todo lo que viene después trabaja mal.",
+  secs:[["NIVELES",["Entrada entre <em>-6 y -12 dB</em> en cada canal y cada módulo","La salida la decides tú"]],
+        ["POR QUÉ",["Si no lo respetas, compresores, EQs y limitadores trabajan mal"]]],
+  quest:"Revisa cada canal de tu sesión y deja la entrada entre -6 y -12 dB antes de tocar un plugin."},
+ {k:["reverb","reverberacion","verb","plate","hall","pre delay","predelay","pre-delay","envio","send","return","retorno","wet","espacio"],
+  title:"REVERB",say:"El reverb va por envío. Siempre.",
+  secs:[["CÓMO USARLO",["Siempre por <em>envío</em> (Send/Return), nunca en insert","Retorno al <em>100% wet</em>: la señal seca ya viene del canal","EQ en el retorno: corta graves y a veces agudos"]],
+        ["NO ABUSES",["¿Necesitas más reverb? Primero prueba más <em>pre-delay</em>","En mezclas densas (metal, urbano): menos reverb = más claridad y punch"]],
+        ["PLUGINS",["Waves: IR1, H-Reverb, Renaissance Reverb","UAD: EMT 140, AMS RMX16, Lexicon 224","Accesibles: Lexicon o <em>Valhalla VintageVerb</em>","Los stock del DAW funcionan si sabes usarlos"]]],
+  quest:"Pasa tus reverbs a envíos, déjalos 100% wet y filtra los graves del retorno."},
+ {k:["master","mastering","masterizar","limitador","limiter","lufs","loudness","volumen final","ozone","pro-l","pro l","limited z","maximizer"],
+  title:"MASTERING",say:"El mastering es sutil. Si tienes que hacer movimientos grandes, el problema está en el mix.",
+  secs:[["CADENA BÁSICA",["1. Filtrar <em>20–30 Hz</em>","2. Compresor VCA tipo SSL: ataque lento, release rápido, solo <em>2–3 dB</em>","3. EQ: graves y brillo solo cuando terminaste el mix","4. Limitador: Ozone, Pro-L2 o <em>Limited Z</em> (gratis)"]],
+        ["LOUDNESS",["LUFS en <em>short term</em> entre <em>-6 y -9</em>","No te obsesiones, revísalo al final de la canción"]]],
+  quest:"Arma la cadena básica en el master y revisa los LUFS en short term al terminar."},
+ {k:["referencia","referencias","reference"],
+  title:"REFERENCIAS",say:"Tu oído se cansa. La referencia no miente.",
+  secs:[["CÓMO",["Trabaja <em>siempre</em> con referencias","Compara con la referencia cada vez que tomes una decisión grande","Confía en tus oídos, no en tus ojos: los medidores ayudan pero no mezclan"]]],
+  quest:"Importa una referencia a tu sesión antes de mover cualquier perilla."},
+ {k:["orden","antes","primero","despues","cadena"],
+  title:"ORDEN DE LA CADENA",say:"Regla de oro: ecualiza antes de comprimir.",
+  secs:[["ORDEN",["1. Gain staging: entrada entre <em>-6 y -12 dB</em>","2. <em>EQ</em>","3. <em>Compresión</em>","4. Reverb y efectos por envío"]]],
+  quest:"Revisa tus canales y deja el EQ antes del compresor."},
+ {k:["plugin","plugins","recomiend","recomendacion","cual uso","que uso","waves","uad","fabfilter"],
+  title:"PLUGINS",say:"Aprende a usar bien los stock antes de comprar. Igual, este es el stack:",
+  secs:[["EQ",["Waves: SSL E Channel, Q10, F6","UAD: Neve 1073, API 550, Pultec EQP-1A"]],
+        ["COMPRESIÓN",["FET: CLA-76 — kick, snare, bajo, voz","Opto: LA-2A, LA-3A — guitarras, voz","VCA: SSL G-Bus / SSL E Channel — batería, bus, master","Multibanda: C4 o Pro-MB — guitarras con palm mute, bajo"]],
+        ["LIMITADORES",["Pro-L2, Ozone Maximizer, Limiter No6 (gratis)"]]],
+  quest:"Elige un EQ y un compresor de esta lista y domínalos antes de sumar más."},
+ {k:["fresh air","aire"],
+  title:"FRESH AIR",say:"Fresh Air ayuda con el aire de la voz, sobre todo en música urbana.",
+  secs:[["CÓMO",["Úsalo en la voz para sumar aire","Hazlo en contexto, con la pista completa sonando"]]],
+  quest:"Ponlo al final de la cadena de la voz y compara con y sin él."},
+ {k:["regla","reglas","consejo","tips","empezar","como mezclo","como mezclar","mezclar bien","basico"],
+  title:"REGLAS DE ORO",say:"Grábate esto antes de mezclar cualquier cosa.",
+  secs:[["REGLAS",["Organiza tu sesión antes de tocar un plugin","Trabaja siempre con referencias","Menos es más","Confía en tus oídos, no en tus ojos","Reverb siempre por envío","Gain staging: <em>-6 a -12 dB</em> de entrada","EQ drástico: <em>8–15 dB</em>, siempre en contexto","Trabaja más en el mix que en el master","Ecualiza antes de comprimir"]]],
+  quest:"Organiza tu sesión, importa una referencia y revisa el gain staging."},
+];
+
+function li(a){return a.map(x=>x[0]==="§"?`<li class="or">${x.slice(1)}</li>`:`<li>${x}</li>`).join("");}
+function sec(cls,t,body){return `<div class="sec ${cls}"><h3><b></b>${px(t)}</h3>${body}</div>`;}
+
+function answer(raw){
+  const q=norm(raw);
+  if(q.length<3)return {say:"Escríbeme tu duda. Breve y precisa, por favor.",html:""};
+  const hit=w=>(" "+q+" ").includes(" "+w+" ")||(w.length>=4&&(" "+q).includes(" "+w));
+  const inst=INST.find(i=>i.k.some(hit));
+  const eq=has(q,WANT_EQ),comp=has(q,WANT_COMP);
+  const topic=TOPICS.map(t=>({t,s:t.k.filter(hit).length})).filter(x=>x.s).sort((a,b)=>b.s-a.s)[0];
+  // pregunta sobre un instrumento
+  if(inst&&!(topic&&["REVERB","MASTERING","GAIN STAGING"].includes(topic.t.title)&&!eq&&!comp)){
+    if(inst.p==="_ALL"){
+      const k=DATA.bateria.parts.KICK,sn=DATA.bateria.parts.SNARE;
+      return {say:DATA.bateria.say,img:"kick",cap:"BATERIA",
+        html:sec("eq","KICK",`<ul>${li(eq&&!comp?k.eq:comp&&!eq?k.comp:[...k.eq,...k.comp])}</ul>`)+
+             sec("comp","SNARE",`<ul>${li(eq&&!comp?sn.eq:comp&&!eq?sn.comp:[...sn.eq,...sn.comp])}</ul>`)+
+             sec("tip","TIP DE DARKY",`<p>Pregúntame por pieza para ir más preciso: toms, overheads o rooms.</p>`)+
+             sec("quest","MISION",`<p>${k.quest}</p>`)};
+    }
+    const part=DATA[inst.d].parts[inst.p];
+    let h="";
+    if(eq||!comp)h+=sec("eq","EQ",`<ul>${li(part.eq)}</ul>`);
+    if(comp||!eq)h+=sec("comp","COMPRESION",`<ul>${li(part.comp)}</ul>`);
+    h+=sec("tip","TIP DE DARKY",`<p>${part.tip}</p>`)+sec("quest","MISION",`<p>${part.quest}</p>`);
+    const nm=inst.p==="ACÚSTICA"?"Guitarra acústica":inst.p==="ELÉCTRICA"?"Guitarra eléctrica":inst.d==="bateria"?inst.p.toLowerCase():DATA[inst.d].name;
+    const say=eq&&!comp?`EQ de ${nm.toLowerCase()}: movimientos drásticos y en contexto.`:comp&&!eq?`Compresión de ${nm.toLowerCase()}. Recuerda: ecualiza antes de comprimir.`:`Esto es lo que hago con ${nm.toLowerCase()}:`;
+    return {say,html:h,img:PART_IMG[inst.p],cap:inst.p};
+  }
+  if(topic){const t=topic.t;
+    return {say:t.say,html:t.secs.map(([n,a],i)=>sec(["eq","comp","tip"][i%3],n,`<ul>${li(a)}</ul>`)).join("")+sec("quest","MISION",`<p>${t.quest}</p>`)};}
+  if(eq) return {say:"Mi filosofía de EQ: sencillo y drástico.",html:sec("eq","EQ",`<ul>${li(["Sencillo: no compliques lo que no lo necesita","Movimientos <em>drásticos</em>: entre <em>8 y 15 dB</em>","Si mueves 1 dB y no escuchas nada, no estás en contexto","Mezcla en contexto; solo usa solo para ubicar un problema","Punto de partida: <em>Waves SSL E Channel</em>"])}</ul>`)+sec("tip","TIP DE DARKY","<p>Dime el instrumento y te paso las frecuencias exactas.</p>")};
+  if(comp) return {say:"Compresión: depende del instrumento, pero hay reglas.",html:sec("comp","COMPRESION",`<ul>${li(["Ecualiza <em>antes</em> de comprimir","Batería: VCA, ratio <em>3:1</em>","Bajo y voz: FET u Opto","Guitarras: Opto (LA-3A) o multibanda si hay palm mutes"])}</ul>`)+sec("tip","TIP DE DARKY","<p>Dime el instrumento y te paso ataque, release y cuántos dB.</p>")};
+  return {say:"Hmm... eso no está en mi grimorio. Sé más preciso: ¿qué instrumento? ¿EQ, compresión, reverb o master?",
+    html:sec("tip","PRUEBA PREGUNTAR ASI",`<ul>${li(["¿Cómo comprimo la voz?","¿Qué frecuencias del kick realzo?","¿Qué hago con un beat de BeatStars?","¿Cómo uso el reverb?","¿A cuántos LUFS dejo el master?","¿Qué es el gain staging?"])}</ul>`)};
+}
+
+const askInput=document.getElementById("askInput");
+const EXAMPLES=["¿Comprimir voz?","¿EQ del kick?","¿Reverb?","¿LUFS master?","¿Gain staging?"];
+EXAMPLES.forEach(e=>{const c=document.createElement("div");c.className="chip";c.textContent=e;c.onclick=()=>{askInput.value=e;updCount();ask();};document.getElementById("chips").appendChild(c);});
+function updCount(){document.getElementById("askCount").textContent=askInput.value.length+"/120";}
+askInput.addEventListener("input",updCount);
+askInput.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Enter")ask();if(e.key==="Escape")goBackAsk();});
+function setSlot(id,key,cap,empty){const w=document.getElementById(id);
+  if(key&&IMGS[key]){const c=`DARK 4K · ${px(cap||"")}`;
+    w.innerHTML=`<div class="shot"><img src="${IMGS[key]}"><div class="cap">${c}<br><span style="color:var(--dim)">CLICK PARA AMPLIAR</span></div></div>`;
+    w.firstChild.onclick=()=>{document.getElementById("zoomImg").src=IMGS[key];document.getElementById("zoomCap").textContent=c+" · CLICK PARA CERRAR";document.getElementById("zoom").classList.add("on");};
+  } else w.innerHTML=`<div class="slot"><div class="q">?</div><span>${empty||"IMAGEN<br>PROXIMAMENTE"}</span></div>`;}
+function ask(){
+  const raw=askInput.value.trim();const r=answer(raw);
+  type(document.getElementById("askSay"),r.say,18);
+  document.getElementById("askText").innerHTML=(raw?`<div class="qline">TÚ: <b>${raw.replace(/</g,"&lt;")}</b></div>`:"")+r.html;
+  document.getElementById("askText").scrollTop=0;setSlot("askSlot",r.img,r.cap);
+}
+function openAsk(){
+  document.getElementById("scrMenu").classList.remove("on");document.getElementById("scrAsk").classList.add("on");
+  type(document.getElementById("askSay"),"¡Pregúntame lo que quieras! Sé breve y preciso: dime el instrumento y qué quieres lograr.",18);
+  askInput.value="";updCount();document.getElementById("askText").innerHTML="";setSlot("askSlot",null,null,"TU RESPUESTA<br>APARECE AQUI");setTimeout(()=>askInput.focus(),50);
+}
+function goBackAsk(){document.getElementById("scrAsk").classList.remove("on");document.getElementById("scrMenu").classList.add("on");
+  type(document.getElementById("sayText"),"¿Qué otro instrumento quieres mezclar?");}
+document.getElementById("askBack").onclick=goBackAsk;
+document.getElementById("askGo").onclick=ask;
+
+/* ================= MÚSICA DE FONDO (chiptune medieval original, Web Audio) ================= */
+const MUSIC_VOL=0.12;          // volumen bajito
+const EIGHTH=60/72/3;          // 6/8 a 72 bpm (negra con punto)
+const BAR=EIGHTH*6;
+// melodía [midi, corcheas] — 16 compases, Re dórico
+const MEL=[[69,2],[67,1],[65,2],[64,1], [62,3],[65,2],[67,1], [69,2],[72,1],[74,2],[72,1], [69,3],[67,3],
+           [65,2],[67,1],[69,2],[65,1], [64,2],[60,1],[62,3], [69,2],[71,1],[72,2],[69,1], [62,6],
+           [74,2],[72,1],[69,3], [72,2],[69,1],[67,3], [65,2],[67,1],[69,2],[72,1], [74,3],[69,3],
+           [72,2],[69,1],[67,2],[65,1], [64,2],[65,1],[67,3], [69,2],[67,1],[65,2],[64,1], [62,6]];
+const ROOTS=[38,38,36,33,41,36,33,38, 38,41,41,38,36,36,33,38];
+const CHORD={38:[50,53,57],36:[48,52,55],33:[45,48,52],41:[41,45,48]};
+const f=m=>440*Math.pow(2,(m-69)/12);
+function pulseWave(ctx){const n=32,re=new Float32Array(n),im=new Float32Array(n),d=.25;
+  for(let k=1;k<n;k++)im[k]=2/(k*Math.PI)*Math.sin(k*Math.PI*d);return ctx.createPeriodicWave(re,im);}
+function buildBus(ctx,dest){
+  const master=ctx.createGain();master.gain.value=MUSIC_VOL;master.connect(dest);
+  const dry=ctx.createGain();dry.connect(master);
+  const dl=ctx.createDelay();dl.delayTime.value=.31;const fb=ctx.createGain();fb.gain.value=.32;
+  const lp=ctx.createBiquadFilter();lp.type="lowpass";lp.frequency.value=2200;
+  const wet=ctx.createGain();wet.gain.value=.35;
+  dry.connect(dl);dl.connect(lp);lp.connect(fb);fb.connect(dl);lp.connect(wet);wet.connect(master);
+  let noise=ctx.createBuffer(1,ctx.sampleRate*.2,ctx.sampleRate);const nd=noise.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+  return {master,dry,noise,pw:pulseWave(ctx)};
+}
+function note(ctx,bus,type,m,t,dur,g,decay){
+  const o=ctx.createOscillator(),a=ctx.createGain();
+  if(type==="pulse")o.setPeriodicWave(bus.pw);else o.type=type;
+  o.frequency.value=f(m);
+  if(type==="pulse"&&dur>.4){const v=ctx.createOscillator(),vg=ctx.createGain();v.frequency.value=5.5;vg.gain.setValueAtTime(0,t);
+    vg.gain.linearRampToValueAtTime(f(m)*.006,t+.35);v.connect(vg);vg.connect(o.frequency);v.start(t);v.stop(t+dur+.1);}
+  a.gain.setValueAtTime(0,t);a.gain.linearRampToValueAtTime(g,t+.01);
+  if(decay)a.gain.exponentialRampToValueAtTime(.0001,t+decay);
+  else{a.gain.setTargetAtTime(g*.7,t+.02,.1);a.gain.setTargetAtTime(0,t+dur-.04,.03);}
+  o.connect(a);a.connect(bus.dry);o.start(t);o.stop(t+(decay||dur)+.2);
+}
+function hit(ctx,bus,t,g,freq){const s=ctx.createBufferSource();s.buffer=bus.noise;const bp=ctx.createBiquadFilter();
+  bp.type="bandpass";bp.frequency.value=freq;bp.Q.value=1.2;const a=ctx.createGain();a.gain.setValueAtTime(g,t);
+  a.gain.exponentialRampToValueAtTime(.0001,t+.12);s.connect(bp);bp.connect(a);a.connect(bus.dry);s.start(t);}
+function drum(ctx,bus,t,g){const o=ctx.createOscillator(),a=ctx.createGain();o.type="sine";
+  o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(55,t+.18);
+  a.gain.setValueAtTime(g,t);a.gain.exponentialRampToValueAtTime(.0001,t+.3);o.connect(a);a.connect(bus.dry);o.start(t);o.stop(t+.35);}
+function scheduleLoop(ctx,bus,t0){
+  let t=t0;MEL.forEach(([m,n])=>{note(ctx,bus,"pulse",m,t,n*EIGHTH*.95,.32);t+=n*EIGHTH;});
+  ROOTS.forEach((r,b)=>{const tb=t0+b*BAR,c=CHORD[r];
+    note(ctx,bus,"triangle",r,tb,BAR*.98,.5);note(ctx,bus,"triangle",r+7,tb,BAR*.98,.22);
+    [0,2,1,2,0,2].forEach((ci,i)=>note(ctx,bus,"triangle",c[ci]+12,tb+i*EIGHTH,0,.2,.45));
+    drum(ctx,bus,tb,.55);drum(ctx,bus,tb+3*EIGHTH,.3);
+    hit(ctx,bus,tb+3*EIGHTH,.18,5000);hit(ctx,bus,tb+5*EIGHTH,.1,5000);
+  });
+  return MEL.reduce((s,[,n])=>s+n*EIGHTH,0);
+}
+let actx=null,bus=null,nextT=0,musicOn=true,loopTimer=null;
+function startMusic(){
+  if(!actx){actx=new (window.AudioContext||window.webkitAudioContext)();bus=buildBus(actx,actx.destination);nextT=actx.currentTime+.1;}
+  actx.resume();bus.master.gain.setTargetAtTime(MUSIC_VOL,actx.currentTime,.3);
+  if(!loopTimer){const tick=()=>{if(nextT-actx.currentTime<2)nextT+=scheduleLoop(actx,bus,nextT);};tick();loopTimer=setInterval(tick,500);}
+}
+function stopMusic(){if(actx){bus.master.gain.setTargetAtTime(0,actx.currentTime,.2);setTimeout(()=>{if(!musicOn)actx.suspend();},800);}}
+const NOTE=["  KK  ","  KYK "," KKYYK"," K Y K","   Y  ","YYYY  ","YYYY  "," YY   "];
+(()=>{const c=document.getElementById("noteIco").getContext("2d");drawSprite(c,NOTE.map(r=>r.replace(/K/g,"Y")),{Y:"#f2c94c"},0,0,1);})();
+function setMusic(on){musicOn=on;document.getElementById("musicLbl").textContent=on?"MUSICA ON":"MUSICA OFF";
+  document.getElementById("musicBtn").classList.toggle("off",!on);on?startMusic():stopMusic();}
+document.getElementById("musicBtn").addEventListener("click",e=>{e.stopPropagation();setMusic(!musicOn);});
+// los navegadores/WebView exigen un gesto del usuario: arranca con el primer clic o tecla
+const firstGesture=()=>{if(musicOn)startMusic();window.removeEventListener("pointerdown",firstGesture);window.removeEventListener("keydown",firstGesture);};
+window.addEventListener("pointerdown",firstGesture);window.addEventListener("keydown",firstGesture);
+window.__renderMusic=async(sec)=>{const oc=new OfflineAudioContext(2,44100*sec,44100);const b=buildBus(oc,oc.destination);
+  b.master.gain.value=MUSIC_VOL*8;let t=0;while(t<sec)t+=scheduleLoop(oc,b,t);const buf=await oc.startRendering();
+  return Array.from(buf.getChannelData(0));};
+</script>
+</body>
+</html>

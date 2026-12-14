@@ -20,10 +20,11 @@ jobs:
         include:
           # - { os: macos-latest,   name: macOS,   project: BlueyComp, product: "Bluey Comp", slug: bluey-comp }
           # - { os: macos-latest,   name: macOS,   project: DarkVCA,   product: "Dark VCA",   slug: dark-vca }
+          - { os: macos-latest,   name: macOS,   project: MixHelper, product: "Mix Helper", slug: mix-helper }
           - { os: macos-latest,   name: macOS,   project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
-          - { os: windows-latest, name: Windows, project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
+          # - { os: windows-latest, name: Windows, project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
           - { os: macos-latest,   name: macOS,   project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
-          - { os: windows-latest, name: Windows, project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
+          # - { os: windows-latest, name: Windows, project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
           - { os: macos-latest,   name: macOS,   project: DarkBigSix, product: "Dark Big Six", slug: dark-big-six }
           - { os: macos-latest,   name: macOS,   project: DarkBigSixSend, product: "Dark Big Six Send", slug: dark-big-six-send }
           # - { os: macos-latest,   name: macOS,   project: DarkLevel, product: "Dark Level", slug: dark-level }
