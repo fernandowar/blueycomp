@@ -20,7 +20,7 @@ jobs:
         include:
           # - { os: macos-latest,   name: macOS,   project: BlueyComp, product: "Bluey Comp", slug: bluey-comp }
           # - { os: macos-latest,   name: macOS,   project: DarkVCA,   product: "Dark VCA",   slug: dark-vca }
-          - { os: macos-latest,   name: macOS,   project: MixHelper, product: "Mix Helper", slug: mix-helper }
+          - { os: macos-15-intel, name: macOS,   project: MixHelper, product: "Mix Helper", slug: mix-helper }
           - { os: macos-latest,   name: macOS,   project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
           # - { os: windows-latest, name: Windows, project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
           - { os: macos-latest,   name: macOS,   project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
