@@ -1,6 +1,6 @@
 #include "PluginEditor.h"
 #ifndef DS_VERSION_STRING
- #define DS_VERSION_STRING "v1.7"
+ #define DS_VERSION_STRING "v1.8"
 #endif
 #include <map>
 #include "DarkBigSixFonts.h"
@@ -640,6 +640,13 @@ void BigSixAudioProcessorEditor::mouseDoubleClick (const juce::MouseEvent& e)
 
 void BigSixAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (! fullInstance && juce::Rectangle<int> (0, Lay::barY - kShift, 260, kHd - Lay::barY).contains (e.getPosition()))
+    {
+        diagMode = (diagMode + 1) % 4; diagLast = 0.0;
+        static const char* nm[4] = { "DIAG apagado", "DIAG 1: canales a 15 Hz", "DIAG 2: medidores congelados", "DIAG 3: sin trabajo del timer" };
+        readout = nm[diagMode]; readoutAge = 0; repaint (readoutRect());
+        return;
+    }
     for (int i = 0; i < 4; ++i)
         if (sizeBtn (i).contains (e.getPosition())) { if (fullInstance) { if (i == 3 && onExit) onExit(); } else if (i == 3) openFullscreen(); else applySize (i); return; }
     if (juce::Rectangle<int> (Lay::masterX + 14, 878, Lay::masterW - 28, 104).contains (e.getPosition().translated (0, kShift))) { peakHoldDb = peakWin = -100.0f; peakTick = 0; repaint(); }
@@ -1029,7 +1036,25 @@ void BigSixAudioProcessorEditor::buildDyn()
 
 void BigSixAudioProcessorEditor::timerCallback()
 {
-    if (! isVisible() || (gFsOpen && ! fullInstance)) return;   // con la pantalla completa abierta, la copia de la ventana del host no trabaja
+    if (! isVisible() || (gFsOpen && ! fullInstance)) return;
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (diagPrev > 0.0) diagGapMax = juce::jmax (diagGapMax, now - diagPrev);
+        diagPrev = now; ++diagTicks;
+        if (diagMode > 0)
+        {
+            if (diagLast == 0.0) { diagLast = now; diagTicks = 0; diagGapMax = 0.0; DynView::gPaintMs = 0.0; DynView::gPaintN = 0; }
+            else if (now - diagLast >= 1000.0)
+            {
+                const double s = (now - diagLast) / 1000.0;
+                readout = "M" + juce::String (diagMode) + "  timer " + juce::String (diagTicks / s, 0) + "/s  pausa max " + juce::String (diagGapMax, 0) + " ms  | pinta " + juce::String (DynView::gPaintN / s, 0) + "/s  " + juce::String (DynView::gPaintN ? DynView::gPaintMs / DynView::gPaintN : 0.0, 2) + " ms c/u";
+                readoutAge = 0; repaint (readoutRect());
+                diagLast = now; diagTicks = 0; diagGapMax = 0.0; DynView::gPaintMs = 0.0; DynView::gPaintN = 0;
+            }
+        }
+    }
+    if (diagMode == 3) return;
+    // con la pantalla completa abierta, la copia de la ventana del host no trabaja
     if (readout.isNotEmpty() && ++readoutAge > 90) { readout = {}; repaint (readoutRect()); }
     using namespace Lay;
     auto upd = [] (float& shown, float& hld, int& age, float linv)
@@ -1068,7 +1093,11 @@ void BigSixAudioProcessorEditor::timerCallback()
     // los 16 canales se repintan en turnos (la mitad en cada tick, 30 Hz por canal); master, main, compresor de bus y PEAK a 60 Hz
     ++tickN;
     for (size_t i = 0; i < dyns.size(); ++i)
-        if (i >= 32 || (((i / 2) + (size_t) tickN) & 1) == 0) dyns[i]->tick();
+    {
+        if (diagMode == 2) break;
+        if (diagMode == 1 ? (i >= 32 ? (tickN & 1) == 0 : (((i / 2) + (size_t) tickN) & 3) == 0)
+                          : (i >= 32 || (((i / 2) + (size_t) tickN) & 1) == 0)) dyns[i]->tick();
+    }
 }
 
 void BigSixAudioProcessorEditor::paint (juce::Graphics& g)

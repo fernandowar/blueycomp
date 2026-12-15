@@ -1,6 +1,6 @@
 #include "PluginEditor.h"
 #ifndef DS_VERSION_STRING
- #define DS_VERSION_STRING "v1.7"
+ #define DS_VERSION_STRING "v1.8"
 #endif
 #include "DarkBigSixSendFonts.h"
 

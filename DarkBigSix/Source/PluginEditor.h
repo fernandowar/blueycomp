@@ -114,6 +114,7 @@ private:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void applySize (int idx);
     int sizeIdx = 1;
+    int diagMode = 0; double diagLast = 0.0, diagGapMax = 0.0, diagPrev = 0.0; int diagTicks = 0;   // diagnostico de rendimiento (clic en el numero de version)
 
     BigSixAudioProcessor& processor;
     D4kLookAndFeel laf;
@@ -140,8 +141,11 @@ private:
     struct DynView : juce::Component
     {
         DynView (juce::Image b, juce::Point<int> o, std::function<void (juce::Graphics&)> f, std::function<int()> s) : bg (std::move (b)), origin (o), fn (std::move (f)), sig (std::move (s)) { setOpaque (true); setInterceptsMouseClicks (false, false); }
+        static inline double gPaintMs = 0.0; static inline int gPaintN = 0;
         void paint (juce::Graphics& g) override
         {
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            struct Done { double t0; ~Done() { DynView::gPaintMs += juce::Time::getMillisecondCounterHiRes() - t0; ++DynView::gPaintN; } } done { t0 };
             g.drawImage (bg, 0, 0, getWidth(), getHeight(), 0, 0, bg.getWidth(), bg.getHeight());   // fondo ya dibujado: una sola llamada
             g.addTransform (juce::AffineTransform::translation (-(float) origin.x, -(float) origin.y));
             fn (g);
