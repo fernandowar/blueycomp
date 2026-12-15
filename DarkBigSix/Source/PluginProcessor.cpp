@@ -391,12 +391,6 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
         const float ml = mMainLvl.step (dbOrOff (mv (mLvl)));
         m2[0] *= ml; m2[1] *= ml;
-        {
-            const int gp = gonioWr;
-            gonio[0][gp] = m2[0]; gonio[1][gp] = m2[1];
-            gonioWr = (gp + 1) & (kGonio - 1);
-            cLR += 0.0004 * ((double) m2[0] * m2[1] - cLR); cLL += 0.0004 * ((double) m2[0] * m2[0] - cLL); cRR += 0.0004 * ((double) m2[1] * m2[1] - cRR);
-        }
         mainPk[0] = juce::jmax (mainPk[0], std::abs (m2[0])); mainPk[1] = juce::jmax (mainPk[1], std::abs (m2[1]));
 
         const float bbl = (bbMuted ? 0.0f : mBBLvl.step (dbOrOff (mv (bbLvl)))) ;
@@ -436,8 +430,6 @@ void BigSixAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (int k = 0; k < 2; ++k) { bump (mainPeak[k], mainPk[k]); bump (monPeak[k], monPk[k]); bump (busBPeak[k], bbPk[k]); }
     for (int c = 0; c < kCh; ++c) chGr[c].store (grPk[c]);
     gGr.store (gGrPk);
-    gonioPos.store (gonioWr);
-    phaseCorr.store (cLL * cRR > 1.0e-14 ? (float) juce::jlimit (-1.0, 1.0, cLR / std::sqrt (cLL * cRR)) : 0.0f);
     lufsM.store (loud.momentary); lufsS.store (loud.shortTerm); lufsI.store (loud.integrated); tpkMax.store (loud.truePeak);
 }
 

@@ -1,6 +1,6 @@
 #include "PluginEditor.h"
 #ifndef DS_VERSION_STRING
- #define DS_VERSION_STRING "v1.6"
+ #define DS_VERSION_STRING "v1.7"
 #endif
 #include <map>
 #include "DarkBigSixFonts.h"
@@ -543,6 +543,7 @@ struct FullWin : juce::DocumentWindow
 };
 
 std::unique_ptr<FullWin> gFs;
+BigSixAudioProcessorEditor* gHost = nullptr;
 std::atomic<bool> gFsOpen { false };
 
 void closeFs()
@@ -551,6 +552,7 @@ void closeFs()
     {
         if (gFs) { juce::Desktop::getInstance().setKioskModeComponent (nullptr); gFs.reset(); }
         gFsOpen = false;
+        if (gHost) gHost->restoreSize();
     });
 }
 }
@@ -559,6 +561,8 @@ void BigSixAudioProcessorEditor::openFullscreen()
 {
     if (gFs) return;
     gFsOpen = true;
+    gHost = this;
+    setScaleFactor (0.05f);   // la ventana del plugin en el DAW se reduce al minimo mientras la pantalla completa esta abierta
     gFs = std::make_unique<FullWin> (processor, [] { closeFs(); });
 }
 
@@ -574,6 +578,7 @@ void BigSixAudioProcessorEditor::showReadout (juce::Slider& s)
 
 BigSixAudioProcessorEditor::~BigSixAudioProcessorEditor()
 {
+    if (! fullInstance && gHost == this) gHost = nullptr;
     if (! fullInstance && gFs) { juce::Desktop::getInstance().setKioskModeComponent (nullptr); gFs.reset(); gFsOpen = false; }
     for (auto& k : knobs) k->slider.setLookAndFeel (nullptr);
     for (auto& f : faders) f->slider.setLookAndFeel (nullptr);
@@ -946,7 +951,7 @@ void BigSixAudioProcessorEditor::addMeter (juce::Rectangle<float> mr, const floa
             if (hd[b] > lo) { g.setColour (juce::Colour (0xffffe2bd)); g.fillRect (x, yOf (hd[b]) - 1.0f, bw, 2.0f); }
         }
     }, [lv, hd, H] {
-        auto px = [H] (float v) { return v <= -42.0f ? 0 : 1 + (int) ((juce::jlimit (-42.0f, 3.0f, v) + 42.0f) / 45.0f * H / 2.0f); };   // cambia solo si se mueve >= 2 px
+        auto px = [H] (float v) { return v <= -42.0f ? 0 : 1 + (int) ((juce::jlimit (-42.0f, 3.0f, v) + 42.0f) / 45.0f * H / 3.0f); };   // cambia solo si se mueve >= 3 px
         return ((px (lv[0]) * 211 + px (lv[1])) * 211 + px (hd[0])) * 211 + px (hd[1]); },
     [this, mr, cG, cA, cR, bw, gap, yOf] (juce::Graphics& g)
     {
@@ -1020,33 +1025,6 @@ void BigSixAudioProcessorEditor::buildDyn()
         }
     
     }, [this] { return qdb (peakHoldDb) * 131 + (int) std::lround (juce::jmax (mainLvl[0], mainLvl[1]) * 2.0f) * 7; });
-    addDyn ({ masterX + 33, 990, 210, 236 }, [this, mx] (juce::Graphics& g)
-    {
-
-        const juce::Rectangle<float> gb (mx + 43.0f, 1000.0f, 190.0f, 190.0f);
-        g.setColour (juce::Colour (0xff050608)); g.fillRoundedRectangle (gb.expanded (4.0f), 4.0f);
-        g.setColour (juce::Colour (0xff3a3d45)); g.drawRoundedRectangle (gb.expanded (4.0f).reduced (0.5f), 4.0f, 1.0f);
-        g.setColour (juce::Colour (0xff111317)); g.fillRect (gb);
-        g.setColour (juce::Colour (0xff2a2d34));
-        g.drawLine (gb.getX(), gb.getCentreY(), gb.getRight(), gb.getCentreY(), 1.0f); g.drawLine (gb.getCentreX(), gb.getY(), gb.getCentreX(), gb.getBottom(), 1.0f);
-        g.drawLine (gb.getX(), gb.getY(), gb.getRight(), gb.getBottom(), 0.8f); g.drawLine (gb.getRight(), gb.getY(), gb.getX(), gb.getBottom(), 0.8f);
-        g.setColour (juce::Colour (0xff6b6e75)); g.setFont (labelFont (9.0f));
-        g.drawText ("L", juce::Rectangle<float> (gb.getX() + 2.0f, gb.getY() + 1.0f, 12.0f, 11.0f), juce::Justification::centredLeft, false);
-        g.drawText ("R", juce::Rectangle<float> (gb.getRight() - 14.0f, gb.getY() + 1.0f, 12.0f, 11.0f), juce::Justification::centredRight, false);
-        g.drawText ("M", juce::Rectangle<float> (gb.getCentreX() + 3.0f, gb.getY() + 1.0f, 12.0f, 11.0f), juce::Justification::centredLeft, false);
-        g.drawImage (gonioImg, gb, juce::RectanglePlacement::stretchToFit);
-        const juce::Rectangle<float> cb (gb.getX(), 1202.0f, gb.getWidth(), 10.0f);
-        g.setColour (juce::Colour (0xff07080a)); g.fillRoundedRectangle (cb.expanded (2.0f), 3.0f);
-        const float cx0 = cb.getCentreX(), cw = cb.getWidth() * 0.5f * corrS;
-        g.setColour (corrS < 0.0f ? juce::Colour (0xffff4a3a) : juce::Colour (0xff3ddc6a));
-        g.fillRect (juce::jmin (cx0, cx0 + cw), cb.getY() + 1.0f, std::abs (cw), cb.getHeight() - 2.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.6f)); g.fillRect (cx0 - 0.5f, cb.getY() - 2.0f, 1.0f, cb.getHeight() + 4.0f);
-        g.setColour (juce::Colour (0xff8d919a)); g.setFont (labelFont (9.0f));
-        g.drawText ("-1", juce::Rectangle<float> (cb.getX(), cb.getBottom() + 2.0f, 20.0f, 11.0f), juce::Justification::centredLeft, false);
-        g.drawText ("PHASE", juce::Rectangle<float> (cx0 - 25.0f, cb.getBottom() + 2.0f, 50.0f, 11.0f), juce::Justification::centred, false);
-        g.drawText ("+1", juce::Rectangle<float> (cb.getRight() - 20.0f, cb.getBottom() + 2.0f, 20.0f, 11.0f), juce::Justification::centredRight, false);
-    
-    }, [this] { return gonioFrame / 3; });   // el goniometro se refresca a 10 Hz
 }
 
 void BigSixAudioProcessorEditor::timerCallback()
@@ -1058,9 +1036,9 @@ void BigSixAudioProcessorEditor::timerCallback()
     {
         const float db = juce::Decibels::gainToDecibels (linv, -100.0f);
         // ataque instantaneo; caida lineal y suave (el pico llega por bloques: no se apaga entre bloques)
-        if (db > shown) shown = db; else shown = juce::jmax (db, shown - 0.55f);
+        if (db > shown) shown = db; else shown = juce::jmax (db, shown - 1.0f);
         if (db >= hld) { hld = db; age = 0; }
-        else if (++age > 60) hld = juce::jmax (shown, hld - 0.8f);
+        else if (++age > 45) hld = juce::jmax (shown, hld - 1.5f);
     };
     for (int c = 0; c < BigSixAudioProcessor::kCh; ++c)
         for (int k = 0; k < 2; ++k) upd (lvl[c][k], hold[c][k], holdAge[c][k], processor.chPeak[c][k].exchange (0.0f));
@@ -1072,29 +1050,9 @@ void BigSixAudioProcessorEditor::timerCallback()
         upd (bbLvl[k], dummyHold, dummyAge, processor.busBPeak[k].exchange (0.0f));
     }
     {
-        constexpr int N = BigSixAudioProcessor::kGonio;
-        const int wp = processor.gonioPos.load();
-        int n = (wp - gonioRd + N) % N;
-        if (n > 400) n = 400;
-        juce::Graphics gg (gonioImg);
-        gg.setColour (juce::Colour (0xff111317).withAlpha (0.28f)); gg.fillAll();
-        const float S = (float) gonioImg.getWidth() * 0.5f;
-        gg.setColour (juce::Colour (0xff6dffa0).withAlpha (0.85f));
-        for (int i = 0; i < n; ++i)
-        {
-            const int k = (wp - n + i + N) % N;
-            const float l = processor.gonio[0][k], r = processor.gonio[1][k];
-            const float mS = (l + r) * 0.7071f, sS = (r - l) * 0.7071f;
-            const float px = S + juce::jlimit (-1.0f, 1.0f, sS * 1.6f) * S, py = S - juce::jlimit (-1.0f, 1.0f, mS * 1.6f) * S;
-            gg.fillRect (px - 1.2f, py - 1.2f, 2.4f, 2.4f);
-        }
-        gonioRd = wp;
-        if (n > 0) gonioIdle = 0; else ++gonioIdle;
-        if (gonioIdle < 40) ++gonioFrame;
         // el numero PEAK se refresca cada 3 s con el pico maximo de esa ventana
         peakWin = juce::jmax (peakWin, juce::jmax (mainLvl[0], mainLvl[1]));
         if (++peakTick >= 180) { peakTick = 0; peakHoldDb = peakWin; peakWin = -100.0f; }
-        corrS += 0.25f * (processor.phaseCorr.load() - corrS);
     }
     lufsMS = processor.lufsM.load(); lufsSS = processor.lufsS.load(); lufsIS = processor.lufsI.load(); tpS = processor.tpkMax.load();
     for (int c = 0; c < BigSixAudioProcessor::kCh; ++c) { const float gr = processor.chGr[c].load(); grS[c] += (gr > grS[c] ? 0.8f : 0.4f) * (gr - grS[c]); }
@@ -1107,7 +1065,10 @@ void BigSixAudioProcessorEditor::timerCallback()
         for (int c = 0; c < BigSixAudioProcessor::kCh; ++c) { const auto n = processor.senderNames (c); if (n != senderNames[c]) { senderNames[c] = n; changed = true; } }
         if (changed) repaint (0, nameY - kShift, kW, 28);
     }
-    for (auto& d : dyns) d->tick();
+    // los 16 canales se repintan en turnos (la mitad en cada tick, 30 Hz por canal); master, main, compresor de bus y PEAK a 60 Hz
+    ++tickN;
+    for (size_t i = 0; i < dyns.size(); ++i)
+        if (i >= 32 || (((i / 2) + (size_t) tickN) & 1) == 0) dyns[i]->tick();
 }
 
 void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
@@ -1194,7 +1155,7 @@ void BigSixAudioProcessorEditor::paint (juce::Graphics& g)
     groove (770.0f, mx + 4.0f, mx + (float) masterW - 6.0f);
     label ("MONITOR SOURCE", mx + 8.0f, 780.0f, 12.0f);
     groove (840.0f, mx + 4.0f, mx + (float) masterW - 6.0f);
-    label ("PEAK  /  PHASE", mx + 8.0f, 860.0f, 12.0f);
+    label ("PEAK", mx + 8.0f, 860.0f, 12.0f);
     // placa con el nombre
     {
         const juce::Rectangle<float> pl (mx + 14.0f, 1230.0f, (float) masterW - 28.0f, 150.0f);

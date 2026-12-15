@@ -70,6 +70,7 @@ public:
     bool fullInstance = false;               // true = esta copia vive en la ventana de pantalla completa
     std::function<void()> onExit;            // cierra la pantalla completa
     void openFullscreen();
+    void restoreSize() { applySize (sizeIdx); }
     // La interfaz se dibuja al 80 %: la escala del host se multiplica por este factor
     void setScaleFactor (float s) override { juce::AudioProcessorEditor::setScaleFactor (s * 0.80f); }
 
@@ -157,7 +158,7 @@ private:
     void addDyn (juce::Rectangle<int> designRect, std::function<void (juce::Graphics&)> fn, std::function<int()> sig, std::function<void (juce::Graphics&)> base = {});
     void addMeter (juce::Rectangle<float> mr, const float* lv, const float* hd);
     void buildDyn();
-    int gonioFrame = 0, gonioIdle = 0, nameTick = 0;
+    int gonioFrame = 0, gonioIdle = 0, nameTick = 0, tickN = 0;
     juce::String senderNames[BigSixAudioProcessor::kCh], nameOv[BigSixAudioProcessor::kCh];
     std::unique_ptr<juce::TextEditor> nameEd;
 
