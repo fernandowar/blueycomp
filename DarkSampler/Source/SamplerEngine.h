@@ -17,6 +17,7 @@ struct Sample
     juce::AudioBuffer<float> data;   // siempre 2 canales
     double sampleRate = 44100.0;
     juce::String name;
+    juce::String path;       // archivo de origen (para pasar al anterior / siguiente de la carpeta)
     int length() const noexcept { return data.getNumSamples(); }
 };
 

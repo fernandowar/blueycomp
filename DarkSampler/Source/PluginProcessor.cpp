@@ -9,8 +9,10 @@ DarkSamplerAudioProcessor::DarkSamplerAudioProcessor()
       apvts (*this, nullptr, "STATE", createLayout())
 {
     for (auto& p : padPlaying) p.store (false);
+    for (auto& f : padFam) f.store (-1);
     loadFactoryKit();
 }
+
 
 void DarkSamplerAudioProcessor::loadFactoryKit()
 {
@@ -38,6 +40,7 @@ void DarkSamplerAudioProcessor::loadFactoryKit()
         s->data.copyFrom (1, 0, s->data, 0, 0, n);
         s->sampleRate = rd->sampleRate;
         s->name = kit[p].name;
+        padFam[(size_t) p].store (-1);
         setSample (p, s);
         if (auto* prm = dynamic_cast<RangedAudioParameter*> (apvts.getParameter (pid (p, "choke"))))
             prm->setValueNotifyingHost (prm->convertTo0to1 ((float) kit[p].choke));
@@ -118,7 +121,7 @@ void DarkSamplerAudioProcessor::setSample (int pad, std::shared_ptr<dsmp::Sample
     sampleVersion.fetch_add (1);
 }
 
-void DarkSamplerAudioProcessor::clearSample (int pad) { setSample (pad, nullptr); }
+void DarkSamplerAudioProcessor::clearSample (int pad) { padFam[(size_t) pad].store (-1); setSample (pad, nullptr); }
 
 bool DarkSamplerAudioProcessor::loadSampleFromFile (int pad, const File& f)
 {
@@ -137,8 +140,156 @@ bool DarkSamplerAudioProcessor::loadSampleFromFile (int pad, const File& f)
     s->data.copyFrom (1, 0, tmp, tmp.getNumChannels() > 1 ? 1 : 0, 0, n);
     s->sampleRate = reader->sampleRate;
     s->name = f.getFileNameWithoutExtension();
+    s->path = f.getFullPathName();
+    padFam[(size_t) pad].store (-1);
     setSample (pad, s);
     return true;
+}
+
+
+// ---------------------------------------------------------------- carpeta: anterior / siguiente
+static Array<File> audioFilesNextTo (const File& f)
+{
+    Array<File> list;
+    for (const auto& e : RangedDirectoryIterator (f.getParentDirectory(), false, "*", File::findFiles))
+    {
+        const auto x = e.getFile();
+        if (x.getFileName().startsWith (".")) continue;
+        if (x.hasFileExtension ("wav;aif;aiff;flac;mp3;ogg;m4a;caf")) list.add (x);
+    }
+    struct Cmp { static int compareElements (const File& a, const File& b) { return a.getFileName().compareNatural (b.getFileName(), false); } } cmp;
+    list.sort (cmp);
+    return list;
+}
+
+bool DarkSamplerAudioProcessor::hasFolderFile (int pad) const
+{
+    auto s = getSample (pad);
+    return s != nullptr && s->path.isNotEmpty() && File (s->path).existsAsFile();
+}
+
+bool DarkSamplerAudioProcessor::stepSample (int pad, int dir)
+{
+    auto s = getSample (pad);
+    if (s == nullptr || s->path.isEmpty()) return false;
+    const File cur (s->path);
+    if (! cur.existsAsFile()) return false;
+    const auto list = audioFilesNextTo (cur);
+    if (list.size() < 2) return false;
+    int idx = -1;
+    for (int i = 0; i < list.size(); ++i) if (list[i] == cur) { idx = i; break; }
+    if (idx < 0) return false;
+    for (int tries = 0; tries < list.size(); ++tries)    // salta los que no se puedan leer
+    {
+        idx = (idx + (dir >= 0 ? 1 : -1) + list.size()) % list.size();
+        if (loadSampleFromFile (pad, list[idx])) return true;
+    }
+    return false;
+}
+
+int DarkSamplerAudioProcessor::exportAllSamples (const File& folder)
+{
+    folder.createDirectory();
+    int n = 0;
+    for (int p = 0; p < dsmp::kPads; ++p)
+    {
+        auto s = getSample (p);
+        if (s == nullptr) continue;
+        const String nm = String (p + 1).paddedLeft ('0', 2) + "_" + File::createLegalFileName (s->name.isEmpty() ? "PAD" : s->name);
+        if (exportSample (p, folder.getChildFile (nm + ".wav"), false)) ++n;
+    }
+    return n;
+}
+
+// ---------------------------------------------------------------- Drum Clone
+struct DarkSamplerAudioProcessor::CloneWorker : public Thread
+{
+    CloneWorker (DarkSamplerAudioProcessor& o, const File& f, const dclone::Params& p) : Thread ("Dark Clone"), owner (o), file (f), params (p) {}
+    ~CloneWorker() override { cancelFlag.store (true); stopThread (20000); }
+
+    void setStage (const String& s) { const SpinLock::ScopedLockType sl (owner.cloneLock); owner.cloneStage = s; }
+
+    void run() override
+    {
+        owner.cloneBusy.store (true);
+        owner.cloneProgress.store (0.0f);
+        setStage ("LEYENDO");
+        AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<AudioFormatReader> reader (fm.createReaderFor (file));
+        if (reader == nullptr || reader->lengthInSamples < 8192)
+        {
+            setStage ("NO SE PUDO LEER");
+            owner.cloneBusy.store (false);
+            return;
+        }
+        const int n = (int) jmin ((int64) (reader->sampleRate * 60.0 * 8.0), reader->lengthInSamples);   // hasta 8 minutos
+        AudioBuffer<float> tmp ((int) jmax (1u, reader->numChannels), n);
+        reader->read (&tmp, 0, n, 0, true, true);
+        AudioBuffer<float> st (2, n);
+        st.copyFrom (0, 0, tmp, 0, 0, n);
+        st.copyFrom (1, 0, tmp, tmp.getNumChannels() > 1 ? 1 : 0, 0, n);
+        owner.cloneProgress.store (0.01f);
+
+        auto res = dclone::analyse (st, reader->sampleRate, file.getFileNameWithoutExtension(), params,
+                                    [this] (float p, const char* s) { owner.cloneProgress.store (p); setStage (s); }, cancelFlag);
+        if (cancelFlag.load() || threadShouldExit()) { owner.cloneBusy.store (false); return; }
+        owner.applyCloneResult (res);
+        setStage (res->hits.empty() ? "SIN GOLPES" : "LISTO");
+        owner.cloneProgress.store (1.0f);
+        owner.cloneBusy.store (false);
+    }
+
+    DarkSamplerAudioProcessor& owner;
+    File file;
+    dclone::Params params;
+    std::atomic<bool> cancelFlag { false };
+};
+
+DarkSamplerAudioProcessor::~DarkSamplerAudioProcessor()
+{
+    if (cloneWorker != nullptr)
+    {
+        cloneWorker->cancelFlag.store (true);
+        cloneWorker->stopThread (20000);
+    }
+}
+
+void DarkSamplerAudioProcessor::startClone (const File& song)
+{
+    if (cloneBusy.load()) return;
+    cloneWorker.reset();   // el anterior ya termino (el destructor espera al hilo)
+    cloneFile = song.getFullPathName();
+    dclone::Params p;
+    p.isolate = cloneIsolate.load();
+    cloneWorker = std::make_unique<CloneWorker> (*this, song, p);
+    cloneBusy.store (true);
+    cloneWorker->startThread (Thread::Priority::background);
+}
+
+void DarkSamplerAudioProcessor::rerunClone()
+{
+    if (cloneFile.isNotEmpty() && File (cloneFile).existsAsFile()) startClone (File (cloneFile));
+}
+
+void DarkSamplerAudioProcessor::applyCloneResult (const std::shared_ptr<dclone::Result>& res)
+{
+    {
+        const SpinLock::ScopedLockType sl (cloneLock);
+        cloneResult = res;
+    }
+    if (res == nullptr || res->hits.empty()) return;
+    for (int p = 0; p < dsmp::kPads; ++p)
+    {
+        auto s = res->pads[(size_t) p];
+        padFam[(size_t) p].store (s != nullptr ? res->padFam[(size_t) p] : -1);
+        setSample (p, s);
+        const int fam = res->padFam[(size_t) p];
+        const int choke = (s != nullptr && (fam == dclone::HatC || fam == dclone::HatO)) ? 1 : 0;
+        if (auto* prm = dynamic_cast<RangedAudioParameter*> (apvts.getParameter (pid (p, "choke"))))
+            prm->setValueNotifyingHost (prm->convertTo0to1 ((float) choke));
+    }
+    selectedPad.store (0);
 }
 
 bool DarkSamplerAudioProcessor::exportSample (int pad, const File& dest, bool printWithSound)
@@ -276,12 +427,16 @@ void DarkSamplerAudioProcessor::getStateInformation (MemoryBlock& dest)
         ValueTree e ("PAD");
         e.setProperty ("index", p, nullptr);
         e.setProperty ("name", s->name, nullptr);
+        e.setProperty ("path", s->path, nullptr);
+        e.setProperty ("fam", padFam[(size_t) p].load(), nullptr);
         e.setProperty ("data", var (mb), nullptr);
         smp.appendChild (e, nullptr);
     }
     state.removeChild (state.getChildWithName ("SAMPLES"), nullptr);
     state.appendChild (smp, nullptr);
     state.setProperty ("selectedPad", selectedPad.load(), nullptr);
+    state.setProperty ("uiSize", uiSize.load(), nullptr);
+    state.setProperty ("cloneIsolate", cloneIsolate.load(), nullptr);
     MemoryOutputStream out (dest, false);
     state.writeToStream (out);
 }
@@ -294,6 +449,7 @@ void DarkSamplerAudioProcessor::setStateInformation (const void* data, int size)
     FlacAudioFormat flac;
     auto smp = state.getChildWithName ("SAMPLES");
     std::array<std::shared_ptr<dsmp::Sample>, dsmp::kPads> loaded;
+    std::array<int, dsmp::kPads> famLoaded; famLoaded.fill (-1);
     for (auto e : smp)
     {
         const int p = e.getProperty ("index", -1);
@@ -307,12 +463,16 @@ void DarkSamplerAudioProcessor::setStateInformation (const void* data, int size)
         if (rd->numChannels < 2) s->data.copyFrom (1, 0, s->data, 0, 0, s->data.getNumSamples());
         s->sampleRate = rd->sampleRate;
         s->name = e.getProperty ("name").toString();
+        s->path = e.getProperty ("path").toString();
+        famLoaded[(size_t) p] = (int) e.getProperty ("fam", -1);
         loaded[(size_t) p] = s;
     }
     state.removeChild (smp, nullptr);
     const int sel = state.getProperty ("selectedPad", 0);
     apvts.replaceState (state);
-    for (int p = 0; p < dsmp::kPads; ++p) setSample (p, loaded[(size_t) p]);
+    for (int p = 0; p < dsmp::kPads; ++p) { padFam[(size_t) p].store (famLoaded[(size_t) p]); setSample (p, loaded[(size_t) p]); }
+    uiSize.store ((int) state.getProperty ("uiSize", -1));
+    cloneIsolate.store (jlimit (0, 2, (int) state.getProperty ("cloneIsolate", 1)));
     selectedPad.store (jlimit (0, dsmp::kPads - 1, sel));
 }
 

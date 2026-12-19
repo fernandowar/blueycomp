@@ -19,6 +19,15 @@ Font labelFont (float s) { return fontFrom (DarkSamplerFontData::ArchivoBold_ttf
 Font lcdFont (float s)   { return fontFrom (DarkSamplerFontData::PlexMono_ttf, DarkSamplerFontData::PlexMono_ttfSize, s); }
 }
 
+namespace
+{
+Colour famColour (int f)
+{
+    static const uint32_t col[8] = { 0xffff7a3c, 0xff5fe6ff, 0xffff6ad5, 0xfff4e04d, 0xffe8b830, 0xff6dea7a, 0xffffffff, 0xffa9b4dd };
+    return Colour (col[jlimit (0, 7, f)]);
+}
+}
+
 // ---------------------------------------------------------------- look & feel / knobs
 void SampleLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, Slider&)
 {
@@ -74,7 +83,19 @@ void DataKnob::paint (Graphics& g)
 DarkSamplerAudioProcessorEditor::DarkSamplerAudioProcessorEditor (DarkSamplerAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
+    {
+        int idx = proc.uiSize.load();
+        if (idx < 0)   // automatico: segun la pantalla (no todas son Full HD)
+        {
+            const auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            const int hgt = d != nullptr ? d->userArea.getHeight() : 1000;
+            idx = hgt <= 820 ? 0 : (hgt <= 1150 ? 1 : 2);
+        }
+        sizeIdx = jlimit (0, 2, idx);
+    }
     setSize (kW, kH);
+    setScaleFactor (1.0f);
+    setWantsKeyboardFocus (true);
     setLookAndFeel (&laf);
 
     for (auto* s : { &masterKnob, &pvelKnob })
@@ -90,7 +111,18 @@ DarkSamplerAudioProcessorEditor::DarkSamplerAudioProcessorEditor (DarkSamplerAud
     addAndMakeVisible (dataKnob);
     dataKnob.onBegin = [this] { if (auto* prm = paramFor (pageDefs (page) ? pageDefs (page)[cell].id : nullptr)) prm->beginChangeGesture(); };
     dataKnob.onEnd   = [this] { if (auto* prm = paramFor (pageDefs (page) ? pageDefs (page)[cell].id : nullptr)) prm->endChangeGesture(); };
-    dataKnob.onTurn  = [this] (float s) { turnSelected (s); };
+    dataKnob.onTurn  = [this] (float s)
+    {
+        if (page == 0 || page == 4)   // en SAMPLE el knob recorre los samples de la carpeta
+        {
+            static float acc = 0.0f;
+            acc += s;
+            const int n = (int) (acc / 9.0f);
+            if (n != 0) { acc -= (float) n * 9.0f; stepPad (n > 0 ? 1 : -1); }
+            return;
+        }
+        turnSelected (s);
+    };
 
     startTimerHz (30);
 }
@@ -116,7 +148,7 @@ Rectangle<int> DarkSamplerAudioProcessorEditor::padRect (int pad) const
 Rectangle<int> DarkSamplerAudioProcessorEditor::bigKey (int i) const
 {
     const auto t = transportPanel();
-    return { t.getX() + 12 + (i % 3) * 74, t.getY() + 40 + (i / 3) * 60, 66, 46 };
+    return { t.getX() + 12 + (i % 3) * 74, t.getY() + 30 + (i / 3) * 54, 66, 44 };
 }
 
 int DarkSamplerAudioProcessorEditor::padAt (Point<int> pt) const
@@ -195,6 +227,51 @@ void DarkSamplerAudioProcessorEditor::pressPad (int pad, float velocity)
     repaint();
 }
 
+void DarkSamplerAudioProcessorEditor::stepPad (int dir)
+{
+    const int pad = proc.selectedPad.load();
+    if (proc.stepSample (pad, dir))
+    {
+        if (proc.autoPlayStep.load()) proc.triggerPad (pad, (float) proc.apvts.getRawParameterValue ("pvel")->load());
+        padPressedGlow[pad] = 6;
+    }
+    else
+    {
+        toast = proc.getSample (pad) == nullptr ? "PAD VACIO" : "SIN CARPETA: CARGA UN ARCHIVO";
+        toastFrames = 60;
+    }
+    repaint();
+}
+
+void DarkSamplerAudioProcessorEditor::startCloneFile (const File& f)
+{
+    page = 4;
+    proc.startClone (f);
+    repaint();
+}
+
+void DarkSamplerAudioProcessorEditor::doSong()
+{
+    chooser = std::make_shared<FileChooser> ("Elige una cancion para sacar la bateria", File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.m4a");
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                          [this] (const FileChooser& fc) { const auto f = fc.getResult(); if (f.existsAsFile()) startCloneFile (f); });
+}
+
+void DarkSamplerAudioProcessorEditor::doSaveKit()
+{
+    chooser = std::make_shared<FileChooser> ("Carpeta donde guardar los 16 samples", File::getSpecialLocation (File::userDesktopDirectory), "");
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectDirectories,
+                          [this] (const FileChooser& fc)
+                          {
+                              const auto f = fc.getResult();
+                              if (f == File()) return;
+                              const int n = proc.exportAllSamples (f);
+                              toast = String (n) + " SAMPLES GUARDADOS";
+                              toastFrames = 90;
+                              repaint();
+                          });
+}
+
 void DarkSamplerAudioProcessorEditor::doLoad()
 {
     chooser = std::make_shared<FileChooser> ("Cargar sample en el pad " + String (proc.selectedPad.load() + 1), File(),
@@ -234,6 +311,17 @@ void DarkSamplerAudioProcessorEditor::softKeyPressed (int i)
         else if (i == 2) doExport (true);
         else if (i == 3) proc.clearSample (proc.selectedPad.load());
     }
+    else if (page == 4)
+    {
+        if (i == 0) doSong();
+        else if (i == 1)
+        {
+            proc.cloneIsolate.store ((proc.cloneIsolate.load() + 1) % 3);
+            proc.rerunClone();
+        }
+        else if (i == 2) proc.rerunClone();
+        else if (i == 3) doSaveKit();
+    }
     else if (i < pageCells (page))
         cell = i;
     repaint (lcdBezel());
@@ -249,6 +337,9 @@ void DarkSamplerAudioProcessorEditor::bigKeyPressed (int i)
         case 3: proc.clearSample (proc.selectedPad.load()); break;
         case 4: proc.stopAll(); break;
         case 5: proc.triggerPad (proc.selectedPad.load(), (float) proc.apvts.getRawParameterValue ("pvel")->load()); padPressedGlow[proc.selectedPad.load()] = 6; break;
+        case 6: stepPad (-1); break;
+        case 7: stepPad (1); break;
+        case 8: proc.autoPlayStep.store (! proc.autoPlayStep.load()); break;
         default: break;
     }
     repaint();
@@ -268,7 +359,11 @@ void DarkSamplerAudioProcessorEditor::mouseDown (const MouseEvent& e)
     for (int i = 0; i < 4; ++i)
         if (pageKey (i).contains (pt)) { page = i; cell = 0; repaint(); return; }
     if (kitKey().contains (pt)) { proc.loadFactoryKit(); repaint(); return; }
-    for (int i = 0; i < 6; ++i)
+    if (cloneKey().contains (pt)) { page = 4; repaint(); return; }
+    for (int i = 0; i < 3; ++i)
+        if (sizeBtn (i).contains (pt) && i != sizeIdx) { sizeIdx = i; proc.uiSize.store (i); applySize(); return; }
+    grabKeyboardFocus();
+    for (int i = 0; i < 9; ++i)
         if (bigKey (i).contains (pt)) { bigKeyPressed (i); return; }
     for (int i = 0; i < 4; ++i)
         if (softKey (i).contains (pt)) { softKeyPressed (i); return; }
@@ -277,8 +372,23 @@ void DarkSamplerAudioProcessorEditor::mouseDown (const MouseEvent& e)
         softKeyPressed ((pt.x - sc.getX()) / 98);
 }
 
+bool DarkSamplerAudioProcessorEditor::keyPressed (const KeyPress& k)
+{
+    if (k == KeyPress::leftKey || k == KeyPress::upKey) { stepPad (-1); return true; }
+    if (k == KeyPress::rightKey || k == KeyPress::downKey) { stepPad (1); return true; }
+    return false;
+}
+
 void DarkSamplerAudioProcessorEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
 {
+    if (lcdBezel().contains (e.getPosition()) && (page == 0 || page == 4))
+    {
+        static float acc = 0.0f;
+        acc += w.deltaY * 4.0f;
+        const int n = (int) acc;
+        if (n != 0) { acc -= (float) n; stepPad (n < 0 ? 1 : -1); }
+        return;
+    }
     if (lcdBezel().contains (e.getPosition()))
     {
         if (auto* prm = paramFor (pageDefs (page) ? pageDefs (page)[cell].id : nullptr)) prm->beginChangeGesture();
@@ -290,6 +400,17 @@ void DarkSamplerAudioProcessorEditor::mouseWheelMove (const MouseEvent& e, const
 void DarkSamplerAudioProcessorEditor::filesDropped (const StringArray& files, int x, int y)
 {
     int pad = padAt ({ x, y });
+    if (pad < 0 && files.size() == 1)   // una cancion fuera de los pads: sacar la bateria
+    {
+        bool isSong = page == 4;
+        if (! isSong)
+        {
+            AudioFormatManager fm; fm.registerBasicFormats();
+            if (std::unique_ptr<AudioFormatReader> rd (fm.createReaderFor (File (files[0]))); rd != nullptr)
+                isSong = (double) rd->lengthInSamples / jmax (1.0, rd->sampleRate) > 8.0;
+        }
+        if (isSong) { startCloneFile (File (files[0])); return; }
+    }
     if (pad < 0) pad = proc.selectedPad.load();
     for (const auto& path : files)
     {
@@ -314,6 +435,8 @@ void DarkSamplerAudioProcessorEditor::timerCallback()
         if (padPressedGlow[p] > 0) --padPressedGlow[p];
         if (now != prev[p]) { prev[p] = now; dirty = true; }
     }
+    if (proc.isCloneBusy()) dirty = true;
+    if (toastFrames > 0 && --toastFrames == 0) dirty = true;
     if (dirty) repaint();
 }
 
@@ -361,12 +484,14 @@ void DarkSamplerAudioProcessorEditor::drawLcd (Graphics& g)
 
     const int pad = proc.selectedPad.load();
     auto smp = proc.getSample (pad);
+    if (page == 4) drawCloneScreen (g, sc);
+    else {
     g.setColour (lcdInk);
     g.setFont (lcdFont (13.0f));
     const String note = MidiMessage::getMidiNoteName (dsmp::kFirstNote + pad, true, true, 3);
     const String head = String::formatted ("PAD %02d  %-3s ", pad + 1, note.toRawUTF8()) + (smp ? smp->name.toUpperCase().substring (0, 18) : String ("<EMPTY>"));
     g.drawText (head, sc.getX() + 8, sc.getY() + 4, sc.getWidth() - 16, 16, Justification::centredLeft, false);
-    const char* pageNames[] = { "SAMPLE", "TONE", "FILTER", "LO-FI" };
+    const char* pageNames[] = { "SAMPLE", "TONE", "FILTER", "LO-FI", "CLONE" };
     g.drawText (pageNames[page], sc.getX() + 8, sc.getY() + 4, sc.getWidth() - 16, 16, Justification::centredRight, false);
     g.setColour (lcdInk.withAlpha (0.6f));
     g.drawHorizontalLine (sc.getY() + 22, (float) sc.getX() + 6.0f, (float) sc.getRight() - 6.0f);
@@ -401,6 +526,17 @@ void DarkSamplerAudioProcessorEditor::drawLcd (Graphics& g)
         g.setFont (lcdFont (12.0f));
         g.drawText ("ARRASTRA UN SAMPLE AQUI", wf, Justification::centred, false);
     }
+    if (toastFrames > 0)
+    {
+        g.setColour (lcd);
+        g.fillRect (wf.withSizeKeepingCentre (wf.getWidth() - 20, 22));
+        g.setColour (lcdInk);
+        g.drawRect (wf.withSizeKeepingCentre (wf.getWidth() - 20, 22), 1);
+        g.setFont (lcdFont (12.0f));
+        g.drawText (toast, wf, Justification::centred, false);
+    }
+
+    }   // fin de la parte de arriba (no CLONE)
 
     // fila de funciones / valores
     const int rowY = sc.getBottom() - 46;
@@ -417,6 +553,13 @@ void DarkSamplerAudioProcessorEditor::drawLcd (Graphics& g)
             const char* acts[] = { "LOAD", "EXPORT", "PRINT", "CLEAR" };
             top = acts[i];
             bottom = i == 1 ? "RAW" : i == 2 ? "+SOUND" : i == 0 ? "FILE" : "PAD";
+        }
+        else if (page == 4)
+        {
+            const char* acts[] = { "SONG", "ISOLATE", "AGAIN", "SAVE KIT" };
+            top = acts[i];
+            const int iso = proc.cloneIsolate.load();
+            bottom = i == 0 ? "FILE" : i == 1 ? (iso == 0 ? "OFF" : iso == 1 ? "SOFT" : "HARD") : i == 2 ? "REDO" : "WAV x16";
         }
         else if (i < pageCells (page))
         {
@@ -436,6 +579,64 @@ void DarkSamplerAudioProcessorEditor::drawLcd (Graphics& g)
         g.drawText (top, c.removeFromTop (16), Justification::centred, false);
         g.setFont (lcdFont (12.5f));
         g.drawText (bottom, c, Justification::centred, false);
+    }
+}
+
+void DarkSamplerAudioProcessorEditor::drawCloneScreen (Graphics& g, Rectangle<int> sc)
+{
+    auto res = proc.getCloneResult();
+    const bool busy = proc.isCloneBusy();
+    g.setColour (lcdInk);
+    g.setFont (lcdFont (13.0f));
+    const String nm = res != nullptr ? res->name.toUpperCase().substring (0, 20) : String ("<NO SONG>");
+    g.drawText ("CLONE  " + nm, sc.getX() + 8, sc.getY() + 4, sc.getWidth() - 16, 16, Justification::centredLeft, false);
+    g.drawText (busy ? "WORKING" : (res != nullptr && ! res->hits.empty() ? String (res->hits.size()) + " HITS" : "CLONE"), sc.getX() + 8, sc.getY() + 4, sc.getWidth() - 16, 16, Justification::centredRight, false);
+    g.setColour (lcdInk.withAlpha (0.6f));
+    g.drawHorizontalLine (sc.getY() + 22, (float) sc.getX() + 6.0f, (float) sc.getRight() - 6.0f);
+
+    const Rectangle<int> wf (sc.getX() + 8, sc.getY() + 27, sc.getWidth() - 16, 52);
+    if (busy)
+    {
+        g.setColour (lcdInk);
+        g.setFont (lcdFont (12.0f));
+        g.drawText (proc.getCloneStage(), wf.withHeight (22), Justification::centred, false);
+        const auto bar = Rectangle<int> (wf.getX() + 10, wf.getY() + 28, wf.getWidth() - 20, 12);
+        g.drawRect (bar, 1);
+        g.fillRect (bar.reduced (2).withWidth ((int) ((float) (bar.getWidth() - 4) * jlimit (0.0f, 1.0f, proc.getCloneProgress()))));
+        return;
+    }
+    if (res == nullptr || res->pkMax.empty())
+    {
+        g.setColour (lcdInk);
+        g.setFont (lcdFont (11.0f));
+        g.drawText ("ARRASTRA UNA CANCION AQUI", wf.withHeight (28), Justification::centred, false);
+        g.setFont (lcdFont (9.0f));
+        g.drawText ("SACA LA BATERIA Y LA REPARTE EN LOS PADS", wf.withTrimmedTop (22).withHeight (14), Justification::centred, false);
+        const auto st = proc.getCloneStage();
+        if (st.isNotEmpty() && st != "LISTO") g.drawText (st, wf.withTrimmedTop (38), Justification::centred, false);
+        return;
+    }
+    // onda general
+    const int cols = wf.getWidth();
+    const float cy = (float) wf.getCentreY();
+    g.setColour (lcdInk.withAlpha (0.75f));
+    for (int x = 0; x < cols; ++x)
+    {
+        const int a = x * (int) res->pkMax.size() / cols, b = jmax (a + 1, (x + 1) * (int) res->pkMax.size() / cols);
+        float mn = 0.0f, mx = 0.0f;
+        for (int i = a; i < b && i < (int) res->pkMax.size(); ++i) { mn = jmin (mn, res->pkMin[(size_t) i]); mx = jmax (mx, res->pkMax[(size_t) i]); }
+        const float h0 = cy - mx * 0.5f * (float) wf.getHeight() * 1.6f, h1 = cy - mn * 0.5f * (float) wf.getHeight() * 1.6f;
+        g.fillRect ((float) (wf.getX() + x), jmax ((float) wf.getY(), h0), 1.0f, jmax (1.0f, jmin ((float) wf.getBottom(), h1) - jmax ((float) wf.getY(), h0)));
+    }
+    // golpes: los que se parecen a un pad, de cuerpo entero y con el color de su tipo; el resto, una marca chica
+    for (const auto& h : res->hits)
+    {
+        bool inPad = false;
+        for (int p = 0; p < dsmp::kPads; ++p) if (res->padCluster[(size_t) p] == h.cluster && res->padCluster[(size_t) p] >= 0 && res->padFam[(size_t) p] == h.fam) { inPad = true; break; }
+        const int x = wf.getX() + (int) (h.time / jmax (0.001, res->duration) * cols);
+        g.setColour (famColour (h.fam).withAlpha (inPad ? 0.95f : 0.35f));
+        const int y0 = inPad ? wf.getY() : wf.getBottom() - 5;
+        g.fillRect (x, y0, 1, wf.getBottom() - y0);
     }
 }
 
@@ -467,6 +668,26 @@ void DarkSamplerAudioProcessorEditor::drawPads (Graphics& g)
         g.drawText (String::formatted ("%02d", p + 1), (int) r.getX() + 6, (int) r.getY() + 5, 30, 12, Justification::centredLeft, false);
         if (smp != nullptr)
         {
+            // miniatura de la onda
+            const Rectangle<float> wr (r.getX() + 6.0f, r.getY() + 18.0f, r.getWidth() - 12.0f, r.getHeight() - 50.0f);
+            const int len = smp->length(), cc = (int) wr.getWidth();
+            const float* d = smp->data.getReadPointer (0);
+            g.setColour (Colour (0xff202221).withAlpha (0.55f));
+            for (int x = 0; x < cc; ++x)
+            {
+                const int i0 = (int) ((int64) x * len / cc), i1 = jmax (i0 + 1, (int) ((int64) (x + 1) * len / cc));
+                const int stride = jmax (1, (i1 - i0) / 8);
+                float mx = 0.0f;
+                for (int i = i0; i < i1; i += stride) mx = jmax (mx, std::abs (d[i]));
+                const float hh = jmax (1.0f, mx * wr.getHeight());
+                g.fillRect (wr.getX() + (float) x, wr.getCentreY() - hh * 0.5f, 1.0f, hh);
+            }
+            const int fam = proc.getPadFamily (p);
+            if (fam >= 0)
+            {
+                g.setColour (famColour (fam));
+                g.fillRoundedRectangle (r.getX() + 6.0f, r.getBottom() - 5.0f, r.getWidth() - 12.0f, 3.0f, 1.5f);
+            }
             g.setFont (labelFont (9.5f));
             g.drawFittedText (smp->name.toUpperCase(), (int) r.getX() + 6, (int) r.getBottom() - 30, (int) r.getWidth() - 12, 24, Justification::bottomLeft, 2, 0.8f);
         }
@@ -529,6 +750,7 @@ void DarkSamplerAudioProcessorEditor::paint (Graphics& g)
     const char* pn[] = { "SAMPLE", "TONE", "FILTER", "LO-FI" };
     for (int i = 0; i < 4; ++i)
         drawKey (g, pageKey (i), pn[i], page == i, key);
+    drawKey (g, cloneKey(), "CLONE", page == 4, Colour (0xffd8cfa8));
 
     // data entry
     g.setColour (ink);
@@ -547,12 +769,28 @@ void DarkSamplerAudioProcessorEditor::paint (Graphics& g)
     g.setColour (ink);
     g.setFont (labelFont (10.0f).withExtraKerningFactor (0.18f));
     g.drawText ("SAMPLE  /  PREVIEW", tp.getX(), tp.getY() + 8, tp.getWidth(), 14, Justification::centred, false);
-    const char* bn[] = { "LOAD", "EXPORT", "PRINT", "CLEAR", "STOP", "PLAY" };
-    const Colour caps[] = { key, key, key, key, Colour (0xffa63a37), Colour (0xff3f8f55) };
-    for (int i = 0; i < 6; ++i)
-        drawKey (g, bigKey (i), bn[i], false, caps[i], i >= 4);
+    const char* bn[] = { "LOAD", "EXPORT", "PRINT", "CLEAR", "STOP", "PLAY", "", "", "AUTO" };
+    const Colour caps[] = { key, key, key, key, Colour (0xffa63a37), Colour (0xff3f8f55), key, key, key };
+    for (int i = 0; i < 9; ++i)
+    {
+        drawKey (g, bigKey (i), bn[i], i == 8 && proc.autoPlayStep.load(), caps[i], i >= 4 && i < 6);
+        if (i == 6 || i == 7)   // flechas: anterior / siguiente de la carpeta
+        {
+            const auto r = bigKey (i).toFloat();
+            const float cx = r.getCentreX(), cyy = r.getCentreY(), s = 8.0f, d = i == 6 ? -1.0f : 1.0f;
+            Path tri;
+            tri.addTriangle (cx + d * s, cyy, cx - d * s, cyy - s, cx - d * s, cyy + s);
+            g.setColour (proc.hasFolderFile (proc.selectedPad.load()) ? ink : ink.withAlpha (0.4f));
+            g.fillPath (tri);
+        }
+    }
+    g.setColour (ink2);
+    g.setFont (labelFont (8.5f).withExtraKerningFactor (0.1f));
+    g.drawText ("FOLDER", bigKey (6).getX(), bigKey (6).getBottom() + 1, bigKey (7).getRight() - bigKey (6).getX(), 11, Justification::centred, false);
 
-    drawKey (g, kitKey(), "FACTORY KIT", false, key);
+    drawKey (g, kitKey(), "FACTORY", false, key);
+
+
 
     drawPads (g);
 
@@ -564,4 +802,17 @@ void DarkSamplerAudioProcessorEditor::paint (Graphics& g)
     g.setColour (ink2);
     g.setFont (labelFont (10.0f).withExtraKerningFactor (0.3f));
     g.drawText ("DARK SHAPE STUDIOS", 0, kH - 34, kW, 14, Justification::centred, false);
+
+    // tamano de la ventana
+    g.setColour (ink2);
+    g.setFont (labelFont (9.0f).withExtraKerningFactor (0.2f));
+    g.drawText ("SIZE", 46, kH - 44, 50, 24, Justification::centredLeft, false);
+    {
+        const char* sz[] = { "S", "M", "L" };
+        for (int i = 0; i < 3; ++i)
+            drawKey (g, sizeBtn (i), sz[i], sizeIdx == i, i == sizeIdx ? Colour (0xffd8cfa8) : key);
+    }
+    g.setColour (ink2);
+    g.setFont (labelFont (9.0f).withExtraKerningFactor (0.2f));
+    g.drawText ("v0.2", kW - 100, kH - 44, 70, 24, Justification::centredRight, false);
 }

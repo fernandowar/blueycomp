@@ -5,12 +5,13 @@
 #include <atomic>
 #include <array>
 #include "SamplerEngine.h"
+#include "DrumCloner.h"
 
 class DarkSamplerAudioProcessor : public juce::AudioProcessor
 {
 public:
     DarkSamplerAudioProcessor();
-    ~DarkSamplerAudioProcessor() override = default;
+    ~DarkSamplerAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -47,6 +48,23 @@ public:
     std::shared_ptr<const dsmp::Sample> getSample (int pad) const;
     void loadFactoryKit();   // 16 one-shots sintetizados originales (boom bap)
     bool exportSample (int pad, const juce::File& dest, bool printWithSound);
+    int exportAllSamples (const juce::File& folder);   // guarda los 16 pads (WAV 24 bit) en una carpeta
+
+    // ---- pasar al sample anterior / siguiente de la carpeta (orden natural de nombres) ----
+    bool stepSample (int pad, int dir);
+    bool hasFolderFile (int pad) const;
+
+    // ---- Drum Clone: saca las baterias de una cancion ----
+    void startClone (const juce::File& song);
+    void rerunClone();                                       // misma cancion, con los ajustes actuales
+    bool isCloneBusy() const { return cloneBusy.load(); }
+    float getCloneProgress() const { return cloneProgress.load(); }
+    juce::String getCloneStage() const { const juce::SpinLock::ScopedLockType sl (cloneLock); return cloneStage; }
+    std::shared_ptr<const dclone::Result> getCloneResult() const { const juce::SpinLock::ScopedLockType sl (cloneLock); return cloneResult; }
+    int getPadFamily (int pad) const { return padFam[(size_t) pad].load(); }   // -1 = sin familia
+    std::atomic<int> cloneIsolate { 1 };                     // 0 off, 1 suave, 2 fuerte
+    std::atomic<int> uiSize { -1 };                          // -1 = automatico segun pantalla, 0 S, 1 M, 2 L
+    std::atomic<bool> autoPlayStep { true };
 
     // ---- preview / disparo desde la interfaz (seguro entre hilos) ----
     void triggerPad (int pad, float velocity);
@@ -57,6 +75,16 @@ public:
     std::atomic<int> sampleVersion { 0 };   // sube cada vez que cambia algún sample (la GUI redibuja)
 
 private:
+    struct CloneWorker;
+    std::unique_ptr<CloneWorker> cloneWorker;
+    mutable juce::SpinLock cloneLock;
+    std::shared_ptr<dclone::Result> cloneResult;
+    juce::String cloneStage, cloneFile;
+    std::atomic<bool> cloneBusy { false };
+    std::atomic<float> cloneProgress { 0.0f };
+    std::array<std::atomic<int>, dsmp::kPads> padFam;
+    void applyCloneResult (const std::shared_ptr<dclone::Result>&);
+
     struct Event { int type = 0; int pad = 0; float vel = 1.0f; };   // 0 = disparar, 1 = parar todo
     juce::AbstractFifo fifo { 256 };
     std::array<Event, 256> fifoStore {};
