@@ -113,6 +113,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Dark4kAudioProcessor::create
     sw ("dynin", "Dyn In", true);
     sw ("compin", "Comp In", true);
     sw ("gatein", "Gate In", false);
+    sw ("autogain", "Comp Auto Gain", false);
+    sw ("comppre", "Comp Before EQ", false);
 
     // Threshold estilo SSL: la perilla va de +10 dB (izquierda) a -20 dB (derecha), con rango extendido a -30
     juce::NormalisableRange<float> thr (
@@ -154,7 +156,7 @@ Dark4kAudioProcessor::Dark4kAudioProcessor()
 {
     const char* ids[pCount] = { "intrim", "phase", "level", "bypass", "eqin", "eqblack", "filtin", "hpf", "lpf",
                                 "hfg", "hff", "hfbell", "hmfg", "hmff", "hmfq", "lmfg", "lmff", "lmfq", "lfg", "lff", "lfbell",
-                                "dynin", "threshold", "attack", "release", "makeup", "gatethr", "gaterange", "cut", "solo", "ratio", "gaterel", "compin", "gatein" };
+                                "dynin", "threshold", "attack", "release", "makeup", "gatethr", "gaterange", "cut", "solo", "ratio", "gaterel", "compin", "gatein", "autogain", "comppre" };
     for (int i = 0; i < pCount; ++i) prm[i] = apvts.getRawParameterValue (ids[i]);
 
     // Cada instancia nueva nace como un canal distinto de la consola
@@ -311,6 +313,9 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     eqMix.reset (sr, 0.01);        eqMix.setCurrentAndTargetValue (prm[pEqIn]->load() > 0.5f ? 1.0f : 0.0f);
     dynMix.reset (sr, 0.01);       dynMix.setCurrentAndTargetValue (prm[pDynIn]->load() > 0.5f ? 1.0f : 0.0f);
     compMix.reset (sr, 0.01);      compMix.setCurrentAndTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
+    autoMix.reset (sr, 0.03);      autoMix.setCurrentAndTargetValue (prm[pAutoGain]->load() > 0.5f ? 1.0f : 0.0f);
+    swapGain.reset (sr, 0.006);    swapGain.setCurrentAndTargetValue (1.0f);
+    compPreApplied = prm[pCompPre]->load() > 0.5f;  agDb = 0.0f;
     soloMute.reset (sr, 0.02);     soloMute.setCurrentAndTargetValue (1.0f);
 
     // Transformador "detras de camara" (mismo motor de Dark Transformer)
@@ -472,6 +477,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     eqMix.setTargetValue (prm[pEqIn]->load() > 0.5f ? 1.0f : 0.0f);
     dynMix.setTargetValue (prm[pDynIn]->load() > 0.5f ? 1.0f : 0.0f);
     compMix.setTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
+    autoMix.setTargetValue (prm[pAutoGain]->load() > 0.5f ? 1.0f : 0.0f);
 
     const float slope = 1.0f - 1.0f / juce::jmax (1.0f, prm[pRatio]->load());
     const float srF = (float) sampleRate;
@@ -487,6 +493,9 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float redClose = coefMs (0.003f), redOpen = coefMs (0.0004f), lowSlowC = coefMs (0.040f);
     float gateGrPk = 0.0f;
     const float lvlDecay = std::exp (-1.0f / (0.005f * (float) sampleRate));
+    const float agCoef = coefMs (0.5f);
+    const bool wantPre = prm[pCompPre]->load() > 0.5f;
+    if (wantPre != compPreApplied) swapGain.setTargetValue (0.0f);   // fundido corto antes de cambiar el orden
     const float holdSamples = 0.02f * (float) sampleRate;
 
     float peakGr = 0.0f, inPk[2] { 0, 0 }, outPk[2] { 0, 0 };
@@ -506,6 +515,9 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         const float dynM = dynMix.getNextValue();
         const float cM = compMix.getNextValue();
         const float sMute = soloMute.getNextValue();
+        const float agM = autoMix.getNextValue();
+        const float swG = swapGain.getNextValue();
+        if (compPreApplied != wantPre && swG <= 0.0005f) { compPreApplied = wantPre; swapGain.setTargetValue (1.0f); }
 
         float dry[2] { 0, 0 }, w[2] { 0, 0 };
         for (int ch = 0; ch < numCh; ++ch)
@@ -591,111 +603,137 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 w[ch] = w[ch] + dynM * (dyn[ch] - w[ch]);
         }
 
-        // ---- Filtros y EQ ----
-        float preEq[2] { 0, 0 };
+        // ---- Filtros (siempre al inicio de la cadena, despues de la puerta) ----
+        const auto filterStage = [&]
+        {
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                float x = w[ch];
+                if (filtersOn)
+                {
+                    if (hpfOn) x = hpf2.process (ch, hpf1.process (ch, x));
+                    if (lpfOn) x = lpf.process (ch, x);
+                }
+                w[ch] = x;
+            }
+        };
+        // ---- EQ ----
+        const auto eqStage = [&]
+        {
+            float preEq[2] { 0, 0 };
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                float x = w[ch];
+                preEq[ch] = x;
+                if (eqM > 0.0f)
+                {
+                    float y = x;
+                    if (lfOn)  y = lf.process (ch, y);
+                    if (lmfOn) y = lmf.process (ch, y);
+                    if (hmfOn) y = hmf.process (ch, y);
+                    if (hfOn)  y = hf.process (ch, y);
+                    // Brown: un poco de "grit" (tanh muy suave) en el EQ; Black más limpio
+                    if (! black)
+                    {
+                        const float k = 0.35f;
+                        y = std::tanh (k * y) / k;
+                    }
+                    x = x + eqM * (y - x);
+                }
+                w[ch] = x;
+            }
+
+            // nivel por banda (detector del EQ dinamico)
+            {
+                const float mono = numCh > 1 ? 0.5f * (preEq[0] + preEq[1]) : preEq[0];
+                const bool on[4] = { hfOn, hmfOn, lmfOn, lfOn };
+                for (int b = 0; b < 4; ++b)
+                    if (on[b])
+                    {
+                        const float a = std::abs (dynBp[b].process (0, mono));
+                        dynEnv[b] += (a > dynEnv[b] ? dynAtkCoeff : dynRelCoeff) * (a - dynEnv[b]);
+                    }
+            }
+        };
+        // ---- Dinamica: Dark VCA ----
+        const auto compStage = [&]
+        {
+            if (dynM > 0.0f)
+            {
+                float dyn[2] { w[0], w[1] };
+
+                // Detector enlazado (stereo link)
+                float peak = 0.0f;
+                for (int ch = 0; ch < numCh; ++ch) peak = juce::jmax (peak, std::abs (dyn[ch]));
+                const float over = juce::Decibels::gainToDecibels (peak, -120.0f) - thr;
+
+                float targetGr = 0.0f;
+                if (2.0f * over > kKneeDb)       targetGr = slope * over;
+                else if (2.0f * over > -kKneeDb) { const float x = over + kKneeDb * 0.5f; targetGr = slope * x * x / (2.0f * kKneeDb); }
+
+                float gr;
+                envFast += (targetGr > envFast ? attackCoeff : relCoeff) * (targetGr - envFast);
+                envSlow = envFast;
+                gr = envFast;
+                peakGr = juce::jmax (peakGr, gr * cM);
+                agDb += agCoef * (gr * cM - agDb);              // reduccion de ganancia media (para AUTO GAIN)
+
+                // Compresor + saturación: copia exacta del algoritmo del Dark VCA (solo cambian los 3 ataques).
+                const float grEff = gr * cM;                       // COMP fuera: sin reduccion, pero el color del VCA queda
+                const float gain = juce::Decibels::decibelsToGain (-grEff) * (1.0f + cM * (mk - 1.0f));
+                const float drive = kSatDrive;   // igual que el Dark VCA (drive fijo)
+                const float biasCh[2] = { 0.004f, 0.006f };   // igual que el Dark VCA
+                const float gainCh[2] = { 1.0f, 0.994f };
+
+                float wet[2] { 0, 0 };
+                for (int ch = 0; ch < numCh; ++ch)
+                {
+                    const float ww = dyn[ch] * gain * gainCh[ch];
+                    const float bias = biasCh[ch], tb = std::tanh (bias);
+                    const float shaped = (std::tanh (drive * ww + bias) - tb) / (drive * (1.0f - tb * tb));
+                    const float y = shaped - dcX[ch] + dcCoeff * dcY[ch];
+                    dcX[ch] = shaped; dcY[ch] = y;
+                    wet[ch] = y;
+                }
+
+                // DEPTH fijo: frontalidad + tridimensionalidad
+                for (int ch = 0; ch < numCh; ++ch)
+                {
+                    exLp[ch] += exCoeff * (wet[ch] - exLp[ch]);
+                    const float hp = wet[ch] - exLp[ch];
+                    const float harm = std::tanh (4.0f * hp) * 0.25f - hp;
+                    wet[ch] += kDepth * (0.3f * hp + 0.6f * harm);
+                }
+                if (numCh == 2)
+                {
+                    const float mid = 0.5f * (wet[0] + wet[1]);
+                    float side = 0.5f * (wet[0] - wet[1]);
+                    sideLo += sideLoCoeff * (side - sideLo);
+                    sideHi += sideHiCoeff * (side - sideHi);
+                    side += kDepth * (0.45f * (side - sideHi) - 0.6f * sideLo);
+                    wet[0] = mid + side; wet[1] = mid - side;
+                }
+                // AUTO GAIN (apagado por defecto): sube la ganancia lo que baja en promedio el compresor
+                if (agM > 0.0f)
+                {
+                    const float ag = std::exp2 (juce::jmin (agDb, 24.0f) * agM * 0.16609640474f);
+                    wet[0] *= ag; wet[1] *= ag;
+                }
+                for (int ch = 0; ch < numCh; ++ch)
+                {
+                    w[ch] = w[ch] + dynM * (wet[ch] - w[ch]);
+                }
+            }
+        };
+
+        filterStage();
+        if (compPreApplied) { compStage(); eqStage(); }   // COMP PRE-EQ: compresor antes del EQ
+        else                { eqStage(); compStage(); }    // orden original: EQ y despues compresor
+
         for (int ch = 0; ch < numCh; ++ch)
         {
-            float x = w[ch];
-            if (filtersOn)
-            {
-                if (hpfOn) x = hpf2.process (ch, hpf1.process (ch, x));
-                if (lpfOn) x = lpf.process (ch, x);
-            }
-            preEq[ch] = x;
-            if (eqM > 0.0f)
-            {
-                float y = x;
-                if (lfOn)  y = lf.process (ch, y);
-                if (lmfOn) y = lmf.process (ch, y);
-                if (hmfOn) y = hmf.process (ch, y);
-                if (hfOn)  y = hf.process (ch, y);
-                // Brown: un poco de "grit" (tanh muy suave) en el EQ; Black más limpio
-                if (! black)
-                {
-                    const float k = 0.35f;
-                    y = std::tanh (k * y) / k;
-                }
-                x = x + eqM * (y - x);
-            }
-            w[ch] = x;
-        }
-
-        // nivel por banda (detector del EQ dinamico)
-        {
-            const float mono = numCh > 1 ? 0.5f * (preEq[0] + preEq[1]) : preEq[0];
-            const bool on[4] = { hfOn, hmfOn, lmfOn, lfOn };
-            for (int b = 0; b < 4; ++b)
-                if (on[b])
-                {
-                    const float a = std::abs (dynBp[b].process (0, mono));
-                    dynEnv[b] += (a > dynEnv[b] ? dynAtkCoeff : dynRelCoeff) * (a - dynEnv[b]);
-                }
-        }
-
-        // ---- Dinámica: Dark VCA (la puerta va antes, al inicio de la cadena) ----
-        if (dynM > 0.0f)
-        {
-            float dyn[2] { w[0], w[1] };
-
-            // Detector enlazado (stereo link)
-            float peak = 0.0f;
-            for (int ch = 0; ch < numCh; ++ch) peak = juce::jmax (peak, std::abs (dyn[ch]));
-            const float over = juce::Decibels::gainToDecibels (peak, -120.0f) - thr;
-
-            float targetGr = 0.0f;
-            if (2.0f * over > kKneeDb)       targetGr = slope * over;
-            else if (2.0f * over > -kKneeDb) { const float x = over + kKneeDb * 0.5f; targetGr = slope * x * x / (2.0f * kKneeDb); }
-
-            float gr;
-            envFast += (targetGr > envFast ? attackCoeff : relCoeff) * (targetGr - envFast);
-            envSlow = envFast;
-            gr = envFast;
-            peakGr = juce::jmax (peakGr, gr * cM);
-
-            // Compresor + saturación: copia exacta del algoritmo del Dark VCA (solo cambian los 3 ataques).
-            const float grEff = gr * cM;                       // COMP fuera: sin reduccion, pero el color del VCA queda
-            const float gain = juce::Decibels::decibelsToGain (-grEff) * (1.0f + cM * (mk - 1.0f));
-            const float drive = kSatDrive;   // igual que el Dark VCA (drive fijo)
-            const float biasCh[2] = { 0.004f, 0.006f };   // igual que el Dark VCA
-            const float gainCh[2] = { 1.0f, 0.994f };
-
-            float wet[2] { 0, 0 };
-            for (int ch = 0; ch < numCh; ++ch)
-            {
-                const float ww = dyn[ch] * gain * gainCh[ch];
-                const float bias = biasCh[ch], tb = std::tanh (bias);
-                const float shaped = (std::tanh (drive * ww + bias) - tb) / (drive * (1.0f - tb * tb));
-                const float y = shaped - dcX[ch] + dcCoeff * dcY[ch];
-                dcX[ch] = shaped; dcY[ch] = y;
-                wet[ch] = y;
-            }
-
-            // DEPTH fijo: frontalidad + tridimensionalidad
-            for (int ch = 0; ch < numCh; ++ch)
-            {
-                exLp[ch] += exCoeff * (wet[ch] - exLp[ch]);
-                const float hp = wet[ch] - exLp[ch];
-                const float harm = std::tanh (4.0f * hp) * 0.25f - hp;
-                wet[ch] += kDepth * (0.3f * hp + 0.6f * harm);
-            }
-            if (numCh == 2)
-            {
-                const float mid = 0.5f * (wet[0] + wet[1]);
-                float side = 0.5f * (wet[0] - wet[1]);
-                sideLo += sideLoCoeff * (side - sideLo);
-                sideHi += sideHiCoeff * (side - sideHi);
-                side += kDepth * (0.45f * (side - sideHi) - 0.6f * sideLo);
-                wet[0] = mid + side; wet[1] = mid - side;
-            }
-            for (int ch = 0; ch < numCh; ++ch)
-            {
-                w[ch] = w[ch] + dynM * (wet[ch] - w[ch]);
-            }
-        }
-
-        for (int ch = 0; ch < numCh; ++ch)
-        {
-            const float o = w[ch] * og * sMute;
+            float o = w[ch] * og * sMute;
+            if (swG != 1.0f) o *= swG;
             outPk[ch] = juce::jmax (outPk[ch], std::abs (o));
             data[ch][i] = dry[ch] + m * (o - dry[ch]);
         }

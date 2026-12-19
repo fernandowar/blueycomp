@@ -144,6 +144,12 @@ private:
 
     juce::SmoothedValue<float> thresholdDb, makeupGain, inGain, outGain, wetMix, gateThrDb, gateRangeDb;
     juce::SmoothedValue<float> eqMix, dynMix, compMix, soloMute;
+    // AUTO GAIN del compresor: compensa la reduccion de ganancia MEDIA (constante de ~0.5 s) para que el volumen no baje al comprimir
+    juce::SmoothedValue<float> autoMix;
+    float agDb = 0.0f;
+    // COMP PRE-EQ: el compresor va antes del EQ; la conmutacion pasa por un fundido corto para evitar clics
+    juce::SmoothedValue<float> swapGain;
+    bool compPreApplied = false;
     // Color "detras de camara": transformador de Dark Transformer (4x oversampling) + saturacion Dark VCA
     static constexpr int kIronOrder = 2;
     static constexpr float kIronDriveDb = 3.0f, kIronMix = 0.5f;
@@ -158,7 +164,7 @@ private:
     std::atomic<float>* prm[40] {};
     enum P { pInTrim, pPhase, pLevel, pBypass, pEqIn, pEqBlack, pFiltIn, pHpf, pLpf,
              pHfG, pHfF, pHfBell, pHmfG, pHmfF, pHmfQ, pLmfG, pLmfF, pLmfQ, pLfG, pLfF, pLfBell,
-             pDynIn, pThr, pAtk, pRel, pMakeup, pGateThr, pGateRange, pCut, pSolo, pRatio, pGateRel, pCompIn, pGateIn, pCount };
+             pDynIn, pThr, pAtk, pRel, pMakeup, pGateThr, pGateRange, pCut, pSolo, pRatio, pGateRel, pCompIn, pGateIn, pAutoGain, pCompPre, pCount };
 
     static std::atomic<int>& soloCount() { static std::atomic<int> c { 0 }; return c; }
 

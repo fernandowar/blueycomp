@@ -68,7 +68,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     // La interfaz se dibuja al 80 %: la escala del host se multiplica por este factor
-    void setScaleFactor (float s) override { juce::AudioProcessorEditor::setScaleFactor (s * 0.80f); }
+    void setScaleFactor (float s) override { hostScale = s; applySize(); }
     void mouseDown (const juce::MouseEvent&) override;
 
 private:
@@ -100,6 +100,12 @@ private:
     void drawEqScreen (juce::Graphics&, juce::Rectangle<float>);
     static float cLx() { return 238.0f * 1.5f; }
     static float cW() { return (395.0f - 238.0f) * 1.5f; }
+
+    // Tamano de la ventana: S / M / L (M = el tamano de siempre)
+    static constexpr float kSizeMul[3] = { 0.80f, 1.0f, 1.25f };
+    int sizeIdx = 1; float hostScale = 1.0f;
+    void applySize() { juce::AudioProcessorEditor::setScaleFactor (hostScale * kSizeMul[sizeIdx] * 0.80f); }
+    juce::Rectangle<int> sizeBtn (int i) const;
 
     Dark4kAudioProcessor& processor;
     D4kLookAndFeel laf;

@@ -260,7 +260,7 @@ void D4kButton::paintButton (juce::Graphics& g, bool over, bool down)
             g.fillRoundedRectangle (b.reduced (8.0f - (float) i * 1.6f, 5.0f - (float) i * 0.8f), 5.0f);
         }
 
-    const float size = b.getHeight() >= 26.0f ? 15.0f : 13.5f;
+    const float size = (float) getProperties().getWithDefault ("fs", b.getHeight() >= 26.0f ? 15.0f : 13.5f);
     g.setFont (sectionFont (size));
     const auto text = getButtonText();
     if (on)
@@ -376,6 +376,8 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     addToggle ("dynin", "IN", none, true).getProperties().set ("ref", true);
     addToggle ("compin", "COMP", none, true).getProperties().set ("ref", true);
     addToggle ("gatein", "GATE", none, true).getProperties().set ("ref", true);
+    addToggle ("autogain", "AUTO", none, true).getProperties().set ("fs", 13.0f);   // compensa el volumen que baja el compresor
+    addToggle ("comppre", "PRE-COMP", none, true).getProperties().set ("fs", 11.0f);    // el compresor va antes del EQ
 
     attackBtn.setClickingTogglesState (false);
     attackBtn.setName ("attack");
@@ -421,8 +423,9 @@ Dark4kAudioProcessorEditor::Dark4kAudioProcessorEditor (Dark4kAudioProcessor& p)
     addChildComponent (nameEditor);
 
     buildTexture();
+    sizeIdx = juce::jlimit (0, 2, (int) processor.apvts.state.getProperty ("uiSize", 1));
     setSize (kW, kH);
-    setScaleFactor (1.0f);   // aplica la escala base de la interfaz
+    setScaleFactor (1.0f);   // aplica la escala base de la interfaz y el tamano elegido
     startTimerHz (30);
 }
 
@@ -592,8 +595,21 @@ void Dark4kAudioProcessorEditor::commitName()
     repaint();
 }
 
+juce::Rectangle<int> Dark4kAudioProcessorEditor::sizeBtn (int i) const
+{
+    return { 150 + i * 38, Lay::barY + 9, 32, 28 };
+}
+
 void Dark4kAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
+    for (int i = 0; i < 3; ++i)
+        if (sizeBtn (i).contains (e.getPosition()) && i != sizeIdx)
+        {
+            sizeIdx = i;
+            processor.apvts.state.setProperty ("uiSize", i, nullptr);
+            applySize();
+            return;
+        }
     if (chDisplay.contains (e.position))
     {
         if (e.mods.isPopupMenu())          // clic derecho: nuevo numero de canal
@@ -650,7 +666,9 @@ void Dark4kAudioProcessorEditor::resized()
     btn ("bypass", 266, 14, 58, 32);
     chDisplay = { 372.0f, 27.0f, 216.0f, 32.0f };
     place ("intrim", 437, 116, 23, 1.30f);
-    btn ("phase", 504, 94, 56, 36);
+    btn ("phase", 504, 86, 56, 36);
+    btn ("autogain", 504, 126, 56, 26);
+    btn ("comppre", 504, 153, 56, 26);
     btn ("solo", 400, 284, 68, 62);
     btn ("cut", 492, 284, 68, 62);
     fader.setBounds (cX + 80, 350, 80, 460);
@@ -1098,6 +1116,18 @@ g.setColour (juce::Colour (0xff3a3c42));
     g.drawText ("DARK SHAPE STUDIOS", juce::Rectangle<float> (0.0f, (float) barY, (float) kW, (float) (kH - barY)), juce::Justification::centred, false);
     g.setColour (juce::Colour (0xff5b5f68));
     g.setFont (labelFont (12.0f));
-    g.drawText ("v5.0", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    g.drawText ("v5.1", juce::Rectangle<float> (16.0f, (float) barY, 100.0f, (float) (kH - barY)), juce::Justification::centredLeft, false);
+    {   // tamano de ventana: S / M / L
+        static const char* sz[3] = { "S", "M", "L" };
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto r = sizeBtn (i).toFloat();
+            const bool on = i == sizeIdx;
+            g.setColour (juce::Colour (on ? 0xff2a2d34 : 0xff15171c)); g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (juce::Colour (on ? 0xffffb046 : 0xff3a3d45)); g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+            g.setColour (juce::Colour (on ? 0xffffb046 : 0xff7a7e88)); g.setFont (numberFont (13.0f));
+            g.drawText (sz[i], r, juce::Justification::centred, false);
+        }
+    }
     g.drawText ("click CH = nuevo canal", juce::Rectangle<float> ((float) kW - 216.0f, (float) barY, 200.0f, (float) (kH - barY)), juce::Justification::centredRight, false);
 }
