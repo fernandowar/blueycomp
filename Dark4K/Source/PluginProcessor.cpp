@@ -315,7 +315,7 @@ void Dark4kAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
     compMix.reset (sr, 0.01);      compMix.setCurrentAndTargetValue (prm[pCompIn]->load() > 0.5f ? 1.0f : 0.0f);
     autoMix.reset (sr, 0.03);      autoMix.setCurrentAndTargetValue (prm[pAutoGain]->load() > 0.5f ? 1.0f : 0.0f);
     swapGain.reset (sr, 0.006);    swapGain.setCurrentAndTargetValue (1.0f);
-    compPreApplied = prm[pCompPre]->load() > 0.5f;  agDb = 0.0f;
+    compPreApplied = prm[pCompPre]->load() > 0.5f;  agDb = 0.0f; agInMS = agOutMS = agIronIn = agIronOut = 0.0f;
     soloMute.reset (sr, 0.02);     soloMute.setCurrentAndTargetValue (1.0f);
 
     // Transformador "detras de camara" (mismo motor de Dark Transformer)
@@ -493,7 +493,7 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float redClose = coefMs (0.003f), redOpen = coefMs (0.0004f), lowSlowC = coefMs (0.040f);
     float gateGrPk = 0.0f;
     const float lvlDecay = std::exp (-1.0f / (0.005f * (float) sampleRate));
-    const float agCoef = coefMs (0.5f);
+    const float agCoef = coefMs (0.3f), agGainCoef = coefMs (0.12f);
     const bool wantPre = prm[pCompPre]->load() > 0.5f;
     if (wantPre != compPreApplied) swapGain.setTargetValue (0.0f);   // fundido corto antes de cambiar el orden
     const float holdSamples = 0.02f * (float) sampleRate;
@@ -525,6 +525,11 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             dry[ch] = dryBuf.getReadPointer (ch)[i];
             w[ch] = data[ch][i] * ig * phaseSign;
             inPk[ch] = juce::jmax (inPk[ch], std::abs (w[ch]));
+        }
+        {   // AUTO: cuanto cambia el color Iron el nivel (entrada original vs. despues del Iron), para devolverlo al nivel del input
+            float a = 0.0f, b = 0.0f;
+            for (int ch = 0; ch < numCh; ++ch) { a += dry[ch] * dry[ch]; b += data[ch][i] * data[ch][i]; }
+            agIronIn += agCoef * (a - agIronIn); agIronOut += agCoef * (b - agIronOut);
         }
 
         // ---- Puerta (primera en la cadena: antes de filtros, EQ y compresor) ----
@@ -676,7 +681,6 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 envSlow = envFast;
                 gr = envFast;
                 peakGr = juce::jmax (peakGr, gr * cM);
-                agDb += agCoef * (gr * cM - agDb);              // reduccion de ganancia media (para AUTO GAIN)
 
                 // Compresor + saturación: copia exacta del algoritmo del Dark VCA (solo cambian los 3 ataques).
                 const float grEff = gr * cM;                       // COMP fuera: sin reduccion, pero el color del VCA queda
@@ -713,11 +717,24 @@ void Dark4kAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                     side += kDepth * (0.45f * (side - sideHi) - 0.6f * sideLo);
                     wet[0] = mid + side; wet[1] = mid - side;
                 }
-                // AUTO GAIN (apagado por defecto): sube la ganancia lo que baja en promedio el compresor
-                if (agM > 0.0f)
+                // AUTO GAIN (apagado por defecto): iguala el nivel de salida del compresor al de su entrada.
+                // Mide solo alrededor del compresor (entrada vs salida), asi que no depende del EQ.
                 {
-                    const float ag = std::exp2 (juce::jmin (agDb, 24.0f) * agM * 0.16609640474f);
-                    wet[0] *= ag; wet[1] *= ag;
+                    float pi = 0.0f, po = 0.0f;
+                    for (int ch = 0; ch < numCh; ++ch) { pi += dyn[ch] * dyn[ch]; po += wet[ch] * wet[ch]; }   // referencia = lo que entra al compresor
+                    if (agIronOut > 1.0e-9f) pi *= juce::jlimit (0.25f, 4.0f, agIronIn / agIronOut);   // compensa tambien el Iron
+                    agInMS  += agCoef * (pi - agInMS);
+                    agOutMS += agCoef * (po - agOutMS);
+                    if (agM > 0.0f)
+                    {
+                        if (agInMS > 1.0e-7f && agOutMS > 1.0e-9f)   // con silencio la ganancia se congela
+                        {
+                            const float tgt = juce::jlimit (-18.0f, 18.0f, 3.0103f * std::log2 (agInMS / agOutMS));
+                            agDb += agGainCoef * (tgt - agDb);
+                        }
+                        const float ag = std::exp2 (agDb * agM * 0.16609640474f);
+                        wet[0] *= ag; wet[1] *= ag;
+                    }
                 }
                 for (int ch = 0; ch < numCh; ++ch)
                 {

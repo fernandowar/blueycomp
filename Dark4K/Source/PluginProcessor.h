@@ -146,7 +146,7 @@ private:
     juce::SmoothedValue<float> eqMix, dynMix, compMix, soloMute;
     // AUTO GAIN del compresor: compensa la reduccion de ganancia MEDIA (constante de ~0.5 s) para que el volumen no baje al comprimir
     juce::SmoothedValue<float> autoMix;
-    float agDb = 0.0f;
+    float agDb = 0.0f, agInMS = 0.0f, agOutMS = 0.0f, agIronIn = 0.0f, agIronOut = 0.0f;
     // COMP PRE-EQ: el compresor va antes del EQ; la conmutacion pasa por un fundido corto para evitar clics
     juce::SmoothedValue<float> swapGain;
     bool compPreApplied = false;
