@@ -31,6 +31,7 @@ jobs:
           - { os: macos-latest,   name: macOS,   project: DarkBigSixSend, product: "Dark Big Six Send", slug: dark-big-six-send }
           # - { os: macos-latest,   name: macOS,   project: DarkLevel, product: "Dark Level", slug: dark-level }
           - { os: macos-latest,   name: macOS,   project: Dark4K, product: "Dark 4K", slug: dark-4k }
+          - { os: windows-latest, name: Windows, project: Dark4K, product: "Dark 4K", slug: dark-4k }
           # - { os: macos-latest,   name: macOS,   project: DarkTransformer, product: "Dark Transformer", slug: dark-transformer }
 
     steps:
