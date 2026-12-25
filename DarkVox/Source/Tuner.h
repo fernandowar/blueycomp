@@ -4,9 +4,10 @@
 #include <algorithm>
 #include <cstdint>
 
-// Afinador de Dark Vox. Algoritmo propio en el dominio del tiempo, en la linea del autotune clasico:
-// se detecta el periodo de la voz, se lee la senal a otra velocidad y se salta exactamente un ciclo
-// cuando la lectura se adelanta o se atrasa. Con RETUNE en 0 el salto entre notas es instantaneo.
+// Afinador de Dark Vox. Algoritmo propio en el dominio del tiempo, con dos motores:
+//  - Normal (mezcla): sintesis sincronica al periodo. Cada ciclo de la voz se copia tal cual y solo cambia la
+//    distancia entre ciclos, que queda clavada en la nota: los formantes (el timbre) no se mueven.
+//  - LIVE (grabar): lectura a otra velocidad con saltos de un ciclo exacto; latencia minima.
 namespace vox
 {
     constexpr double kPi = 3.14159265358979323846;
@@ -193,11 +194,11 @@ namespace vox
         void reset()
         {
             det.reset(); for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f);
-            w = 0; d = (float) latency(); xfPos = xfLen = 0; corr = 0; note = -1; ratioNow = 1; held = 0;
-            std::fill (std::begin (hist), std::end (hist), 0.0f); histW = 0; sinceHop = 0; wasVoiced = false;
+            w = 0; resetSynth(); d = (float) latency(); xfPos = xfLen = 0; corr = 0; note = -1; ratioNow = 1; held = 0;
+            std::fill (std::begin (hist), std::end (hist), 0.0f); std::fill (std::begin (histP), std::end (histP), 0.0f); histW = 0; sinceHop = 0; wasVoiced = false;
         }
-        int latency() const { return live ? (int) std::lround (0.003 * sr) : (int) std::lround (0.020 * sr); }
-        void setLive (bool l, bool force = false) { if (l == live && ! force) return; live = l; d = (float) latency(); xfPos = xfLen = 0; }
+        int latency() const { return live ? (int) std::lround (0.003 * sr) : (int) std::lround (0.030 * sr); }
+        void setLive (bool l, bool force = false) { if (l == live && ! force) return; live = l; resetSynth(); d = (float) latency(); xfPos = xfLen = 0; }
 
         // mascara de 12 bits con las notas permitidas (bit 0 = Do)
         void setScaleMask (int m) { scale = (m & 0xfff) == 0 ? 0xfff : (m & 0xfff); }
@@ -214,6 +215,13 @@ namespace vox
                 if (R != nullptr) buf[1][(size_t) (w & mask)] = R[i];
                 ++w; ++sinceHop;
                 if (det.push (mono)) { updateNote(); sinceHop = 0; }
+
+                if (! live)
+                {
+                    updateMarks();
+                    synth (L[i], R != nullptr ? &R[i] : nullptr);
+                    continue;
+                }
 
                 // la correccion se aplica cuando la lectura llega al centro de la ventana de deteccion
                 float c = 0.0f;
@@ -306,6 +314,95 @@ namespace vox
             }
             return sgn * ((float) (c + bi) + frac);
         }
+        //---------------------------------------------------------------- motor normal
+        struct Mark { double pos; float period; bool voiced; };         // period = distancia a la marca siguiente (estimada)
+        struct Grain { double s, m; float lL, lR; bool on; };
+        static constexpr int kMarks = 64;
+
+        void resetSynth()
+        {
+            nMarks = 1; marks[0] = { (double) w, 0.004f * (float) sr, false };
+            for (auto& g : grains) g.on = false;
+            nextS = (double) w - latency(); lastMk = 0;
+        }
+        const Mark& mk (int64_t i) const { return marks[(size_t) (i % kMarks)]; }
+
+        // Coloca marcas de analisis, una por ciclo. En lo sonoro cada marca cae en la misma fase del ciclo anterior.
+        void updateMarks()
+        {
+            const Mark last = mk (nMarks - 1);
+            const bool v = det.voiced && det.period > 1;
+            const float T = v ? det.period : 0.004f * (float) sr;
+            const int span = v ? (int) (0.12f * T) + 1 : 0;
+            if ((double) (w - 1) < last.pos + 1.5 * T + span + 2) return;
+            double pos = last.pos + T;
+            if (v)
+            {
+                const float* b = buf[0].data();
+                if (! last.voiced)
+                {
+                    // arranque: la marca va al pico de energia del ciclo (asi el corte cae donde la voz es debil)
+                    const int c = (int) std::lround (last.pos), n = (int) T; float best = -1; int bi = n;
+                    for (int k = n / 2; k < n / 2 + n; ++k) { const float a = std::abs (b[(size_t) ((c + k) & mask)] + b[(size_t) ((c + k - 1) & mask)] + b[(size_t) ((c + k + 1) & mask)]); if (a > best) { best = a; bi = k; } }
+                    pos = (double) last.pos + bi;
+                }
+                else
+                {
+                    const int64_t p0 = (int64_t) std::llround (last.pos); const double fr = last.pos - (double) p0;
+                    const int half = (int) (0.5f * T), c = (int) std::lround (T); float v0 = -2, vm[3] {}; int bi = 0;
+                    auto ncc = [&] (int k) { double r = 0, m = 1e-12; for (int j = -half; j <= half; j += 2) { const float a = b[(size_t) ((p0 + j) & mask)], e = b[(size_t) ((p0 + c + k + j) & mask)]; r += a * e; m += a * a + e * e; } return (float) (2 * r / m) - 0.15f * std::abs ((float) k) / T; };
+                    for (int k = -span; k <= span; ++k) { const float q = ncc (k); if (q > v0) { v0 = q; bi = k; } }
+                    vm[0] = ncc (bi - 1); vm[1] = v0; vm[2] = ncc (bi + 1);
+                    const float den = vm[0] - 2 * vm[1] + vm[2];
+                    const double frac = std::abs (den) > 1e-9f ? (double) std::clamp (0.5f * (vm[0] - vm[2]) / den, -0.5f, 0.5f) : 0.0;
+                    pos = v0 > 0.3f ? (double) (p0 + c + bi) + frac + fr : last.pos + T;
+                }
+            }
+            marks[(size_t) ((nMarks - 1) % kMarks)].period = (float) (pos - last.pos);
+            marks[(size_t) (nMarks % kMarks)] = { pos, T, v }; ++nMarks;
+        }
+
+        void synth (float& l, float* r)
+        {
+            const double p = (double) (w - 1) - latency();           // tiempo de entrada que se esta sacando
+            for (int guard = 0; guard < 4; ++guard)
+            {
+                const float reach = std::max (0.016f * (float) sr, 1.0f);
+                if (p < nextS - reach) break;
+                // marca mas cercana que ya tenga su ciclo completo disponible
+                int64_t bi = std::max<int64_t> (lastMk, nMarks - kMarks + 2); 
+                while (bi + 1 < nMarks && std::abs (mk (bi + 1).pos - nextS) <= std::abs (mk (bi).pos - nextS)) ++bi;
+                const Mark a = mk (bi); const float left = bi > 0 && bi - 1 > nMarks - kMarks ? mk (bi - 1).period : a.period;
+                if (p < nextS - left - 1.0 && guard == 0) break;     // todavia no hace falta: esperar informacion mas fresca
+                if (p < nextS - left - 1.0) break;
+                lastMk = bi;
+                for (auto& g : grains) if (! g.on) { g = { nextS, a.pos, left, a.period, true }; break; }
+
+                // distancia al ciclo siguiente
+                const float centre = 1.5f * a.period; const double age = (double) (w - 1) - nextS;
+                const int back = (int) std::clamp ((float) (age - centre) / (float) det.hopSamples(), 0.0f, 62.0f);
+                const float per = histP[(histW - 1 - back) & 63], c = hist[(histW - 1 - back) & 63];
+                double step = a.period;
+                if (enabled && a.voiced && per > 1) step = (double) per * std::exp2 (-(double) c / 12.0);
+                else step += std::clamp (a.pos - nextS, -0.15 * step, 0.15 * step);   // consonantes y apagado: vuelve al tiempo original
+                nextS += std::max (step, 8.0);
+            }
+            float yl = 0, yr = 0, sum = 0;
+            for (auto& g : grains)
+            {
+                if (! g.on) continue;
+                const double t = p - g.s;
+                if (t >= g.lR) { g.on = false; continue; }
+                if (t <= -g.lL) continue;
+                const float q = 0.5f + 0.5f * std::cos ((float) (kPi * t) / (t < 0 ? g.lL : g.lR));
+                const float dl = (float) ((double) (w - 1) - (g.m + t));
+                yl += q * read (0, dl); if (r != nullptr) yr += q * read (1, dl); sum += q;
+            }
+            const float n = 1.0f / std::max (sum, 0.5f);
+            l = yl * n; if (r != nullptr) *r = yr * n;
+        }
+        Mark marks[kMarks] {}; int64_t nMarks = 1, lastMk = 0; double nextS = 0; Grain grains[12] {};
+
         void startXf (float target, int len) { dNew = target; xfLen = std::max (8, len); xfPos = 0; }
 
         void updateNote()
@@ -328,7 +425,7 @@ namespace vox
                 wasVoiced = true;
             }
             else { wasVoiced = false; corr *= std::exp (-hopMs / 6.0f); }
-            hist[histW & 63] = corr; histW = (histW + 1) & 63;
+            histP[histW & 63] = wasVoiced ? det.period : 0.0f; hist[histW & 63] = corr; histW = (histW + 1) & 63;
         }
         bool allowed (int n) const { return ((scale >> (((n % 12) + 12) % 12)) & 1) != 0; }
 
@@ -338,7 +435,7 @@ namespace vox
         std::vector<float> buf[2], sinc, tmp = std::vector<float> (512, 0.0f);
         float d = 0, dNew = 0; int xfPos = 0, xfLen = 0;
         float ratioNow = 1, corr = 0, midi = 0, held = 0, retuneMs = 10, humanize = 0;
-        float hist[64] {}; int histW = 0, sinceHop = 0, note = -1, scale = 0xfff;
+        float hist[64] {}, histP[64] {}; int histW = 0, sinceHop = 0, note = -1, scale = 0xfff;
         bool live = false, enabled = true, wasVoiced = false;
     };
 }

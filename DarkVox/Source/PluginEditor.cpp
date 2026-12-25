@@ -117,7 +117,7 @@ DarkVoxAudioProcessorEditor::DarkVoxAudioProcessorEditor (DarkVoxAudioProcessor&
 {
     tips.setLookAndFeel (&laf);
     toggle ("tune", "TUNE", { 26, 66, 90, 26 }, "title");
-    knob ("retune", "RETUNE", 442, 196, 72, "tune", 8); knob ("human", "HUMANIZE", 590, 214, 40, "tune", 0);
+    knob ("retune", "RETUNE", 442, 196, 72, "tune", 10); knob ("human", "HUMANIZE", 590, 214, 40, "tune", 30);
 
     for (auto* b : { &keyBox, &scaleBox }) { b->setLookAndFeel (&laf); addAndMakeVisible (*b); }
     keyBox.addItemList (DarkVoxAudioProcessor::keyNames(), 1); scaleBox.addItemList (DarkVoxAudioProcessor::scaleNames(), 1);
@@ -231,11 +231,11 @@ void DarkVoxAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawImage (back, getLocalBounds().toFloat());
     g.setFont (logo (27)); g.setColour (text); g.drawText ("DARK", 26, 10, 90, 32, juce::Justification::centredLeft, false);
     const float dw = juce::GlyphArrangement::getStringWidth (logo (27), "DARK "); g.setColour (amber); g.drawText ("VOX", 26 + (int) dw, 10, 90, 32, juce::Justification::centredLeft, false);
-    g.setFont (med (14)); g.setColour (dim); g.drawText ("v0.1", 150, 15, 40, 24, juce::Justification::centredLeft, false); g.drawText ("Dark Shape Studios", 640, 14, 164, 24, juce::Justification::centredRight, false);
+    g.setFont (med (14)); g.setColour (dim); g.drawText ("v0.2", 150, 15, 40, 24, juce::Justification::centredLeft, false); g.drawText ("Dark Shape Studios", 640, 14, 164, 24, juce::Justification::centredRight, false);
 
     drawRing (g); drawKeyStatus (g);
     g.setFont (semi (14)); g.setColour (dim); g.drawText ("KEY", 688, 76, 60, 20, juce::Justification::centredLeft, false); g.drawText ("SCALE", 772, 76, 80, 20, juce::Justification::centredLeft, false);
-    g.setFont (med (14)); g.drawText (isOn ("live") ? "Para grabar: 3 ms" : "Para mezclar: 20 ms", 774, 284, 170, 30, juce::Justification::centredLeft, false);
+    g.setFont (med (14)); g.drawText (isOn ("live") ? "Para grabar: 3 ms" : "Para mezclar: 30 ms", 774, 284, 170, 30, juce::Justification::centredLeft, false);
 
     for (auto& k : knobs)
     {

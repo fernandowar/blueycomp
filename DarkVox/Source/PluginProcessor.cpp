@@ -27,7 +27,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkVoxAudioProcessor::layou
     l.add (std::make_unique<C> (id ("scale"), "Scale", scaleNames(), 5));      // parte en cromatica hasta detectar la escala
     sw ("autokey", "Auto Key", true);
     juce::NormalisableRange<float> rt (0, 400, 1); rt.setSkewForCentre (50);
-    fl ("retune", "Retune Speed", rt, 8, "ms", 0); fl ("human", "Humanize", pct, 0, "%", 0);
+    fl ("retune", "Retune Speed", rt, 10, "ms", 0); fl ("human", "Humanize", pct, 30, "%", 0);
     sw ("comp", "Comp On", true); fl ("peak", "Peak Reduction", pct, 0, "", 0); fl ("gain", "Comp Gain", { 0, 24, 0.1f }, 0, "dB", 1); sw ("limit", "Comp Limit", false);
     sw ("airon", "Air On", true); fl ("air", "Air", pct, 0, "%", 0);
     sw ("dly", "Delay On", true);
@@ -73,6 +73,7 @@ void DarkVoxAudioProcessor::prepareToPlay (double s, int block)
     os = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     os->initProcessing ((size_t) maxBlock); osLat = (int) std::lround (os->getLatencyInSamples());
     for (auto& a : air) a.prepare (sr * 2);
+    for (auto& t : top) t.prepare (sr * 2);
     echo.prepare (sr); plate.prepare (sr); plate.setDecayGain (0.748f);        // medido: RT60 = 4.0 s
     keyDet.prepare (sr);
     for (auto& d : dry) d.assign ((size_t) (0.1 * sr) + 64, 0.0f);
@@ -119,7 +120,7 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     opto.set (v[pPeak]->load(), v[pLimit]->load() > 0.5f);
     const bool compOn = v[pComp]->load() > 0.5f;
     sComp.setTargetValue (compOn ? 1.0f : 0.0f); sGain.setTargetValue (vox::dbToLin (v[pGain]->load()));
-    sAir.setTargetValue (v[pAirOn]->load() > 0.5f ? std::pow (v[pAir]->load() * 0.01f, 1.3f) * 1.5f : 0.0f);
+    sAir.setTargetValue (v[pAirOn]->load() > 0.5f ? std::pow (v[pAir]->load() * 0.02f, 1.2f) : 0.0f);
     auto send = [] (float p) { p *= 0.01f; return p * p; };
     sDly.setTargetValue (send (v[pDlyMix]->load())); sRev.setTargetValue (send (v[pRevMix]->load()) * 1.6f);
     sDlyIn.setTargetValue (v[pDly]->load() > 0.5f ? 1.0f : 0.0f); sRevIn.setTargetValue (v[pRev]->load() > 0.5f ? 1.0f : 0.0f);   // al apagar, la cola termina sola
@@ -160,7 +161,7 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                     for (int c = 0; c < 2; ++c)
                     {
                         float& x = (c == 0 ? u0 : u1)[2 * i + k];
-                        x += t * (vox::tube (x) - x);
+                        x += t * (vox::tube (top[c].b.process (x)) - x);
                         x = air[c].process (x, a);
                     }
             }

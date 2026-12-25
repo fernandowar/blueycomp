@@ -58,7 +58,7 @@ private:
     void updateLatency();
 
     double sr = 44100; int maxBlock = 512, osLat = 0; bool wasAuto = false; std::atomic<int> sideHold { 0 };
-    vox::Tuner tuner; vox::OptoComp opto; vox::Air air[2]; vox::EchoDelay echo; vox::Plate plate; vox::KeyDetector keyDet;
+    vox::Tuner tuner; vox::OptoComp opto; vox::Air air[2]; vox::TopLift top[2]; vox::EchoDelay echo; vox::Plate plate; vox::KeyDetector keyDet;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
     std::vector<float> dry[2]; int dryPos = 0; juce::AudioBuffer<float> work;
     juce::SmoothedValue<float> sGain, sAir, sDly, sRev, sDlyIn, sRevIn, sOut, sWet, sComp, sTube;

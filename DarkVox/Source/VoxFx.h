@@ -1,12 +1,13 @@
 #pragma once
 #include "Tuner.h"
 
-// Efectos de Dark Vox: compresor optico (referencia LA-2A), aire (excitador de armonicos),
+// Efectos de Dark Vox: compresor optico (referencia LA-2A), aire (realce dinamico limpio de agudos),
 // delay 1/4-1/8 sincronizado y plate de 4 s con modulacion tipo vintage.
 namespace vox
 {
     inline float dbToLin (float db) { return std::pow (10.0f, db * 0.05f); }
     inline float linToDb (float x) { return 20.0f * std::log10 (std::max (x, 1.0e-7f)); }
+    constexpr float kT2 = 0.0061f, kT3 = -0.0552f, kT4 = 0.0042f, kT5 = 0.0075f;
     inline float coef (float sec, double sr) { return 1.0f - std::exp (-1.0f / (sec * (float) sr)); }
 
     //==========================================================================
@@ -55,38 +56,48 @@ namespace vox
         void finishPrepare() { cSlowBase = coef (1.0f, sr); }
     };
 
-    // Etapa de valvulas: armonicos pares suaves (2o dominante), ganancia unitaria a nivel bajo
-    inline float tube (float x) { const float b = 0.12f, y = std::tanh (0.55f * x + b); static const float yb = std::tanh (0.12f), k = 1.0f / (0.55f * (1.0f - yb * yb)); return (y - yb) * k; }
+    // Etapa de valvulas, ajustada a la medicion del LA-2A (1 kHz a 0 dBFS): H2 -48, H3 -40, H4 -70, H5 -71 dB
+    inline float tube (float x)
+    {
+        const float c = std::clamp (x, -1.8f, 1.8f), c2 = c * c;
+        const float y = c + c2 * (kT2 + c * (kT3 + c * (kT4 + c * kT5)));
+        return y + 0.75f * (x - c);
+    }
+
+    // Agudos del LA-2A: suben suave, +0.35 dB en 10 kHz y +1.15 dB en 20 kHz
+    struct TopLift
+    {
+        Biquad b;
+        void prepare (double sr)
+        {
+            const double A = std::pow (10.0, 1.90 / 40), w = 2 * kPi * 17000.0 / sr, c = std::cos (w), q = 2 * std::sqrt (A) * std::sin (w) / (2 * 0.538);
+            b.set (A * ((A + 1) + (A - 1) * c + q), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - q), (A + 1) - (A - 1) * c + q, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - q);
+            b.reset();
+        }
+    };
 
     //==========================================================================
-    // Aire: toma los agudos, los nivela (levanta lo suave, frena las eses) y les saca armonicos.
+    // Aire: dos bandas de agudos en paralelo, sin saturacion. La curva sale de medir el Fresh Air (Mid 53 / High 49):
+    // hueco suave en 4 kHz y subida fuerte sobre 6 kHz. Lo suave se levanta entero; lo fuerte (eses) casi nada.
     class Air
     {
     public:
-        void prepare (double srOs)
+        void prepare (double s)
         {
-            sr = srOs; band.highPass (sr, 3200.0, 0.6); post.highPass (sr, 5200.0, 0.6); top.highPass (sr, 9000.0, 0.6); lp.lowPass (sr, 19000.0);
-            atk = coef (0.0015f, sr); rel = coef (0.050f, sr); reset();
+            sr = s; mid.highPass (sr, 7543.8, 0.364); high.highPass (sr, 8577.4, 1.331);
+            atk = coef (0.0008f, sr); rel = coef (0.045f, sr); reset();
         }
-        void reset() { band.reset(); post.reset(); top.reset(); lp.reset(); env = 0; }
+        void reset() { mid.reset(); high.reset(); eM = eH = 0; }
+        // amt = 1 equivale a los ajustes medidos
         inline float process (float x, float amt)
         {
-            const float h = band.process (x);
-            const float a = std::abs (h);
-            env += (a > env ? atk : rel) * (a - env);
-            // nivelado: referencia -30 dBFS, hasta +15 dB en lo suave y baja en las eses; se cierra en el silencio
-            float g = std::sqrt (0.0316f / (env + 1.0e-5f));
-            g = std::min (g, 5.6f);
-            const float gate = env / (env + 0.0006f);
-            const float u = h * g * gate;
-            const float v = 14.0f * u;
-            const float sat = (std::tanh (v + 0.45f) - 0.42190f) * (1.0f / 14.0f);     // pares e impares
-            const float harm = post.process (sat - 0.82200f * u);   // solo lo que agrega la saturacion
-            const float shine = top.process (u);
-            return x + amt * lp.process (2.6f * harm + 0.9f * shine);
+            const float m = mid.process (x), h = high.process (x);
+            follow (eM, std::abs (m)); follow (eH, std::abs (h));
+            return x + amt * (1.664f * m / (1.0f + eM * 18.0f) + 1.026f * h / (1.0f + eH * 18.0f));
         }
     private:
-        double sr = 88200; Biquad band, post, top, lp; float env = 0, atk = 0, rel = 0;
+        inline void follow (float& e, float a) const { e += (a > e ? atk : rel) * (a - e); }
+        double sr = 88200; Biquad mid, high; float eM = 0, eH = 0, atk = 0, rel = 0;
     };
 
     //==========================================================================
@@ -116,15 +127,18 @@ namespace vox
         {
             // el cambio 1/4 <-> 1/8 se hace con un fundido, sin barrido de tono
             if (fade >= 1.0f && want != cur) { tgt = want; fade = 0; }
-            fbS += 0.0005f * (fb - fbS);
+            fbS += 0.0005f * (fb - fbS); float y2[2];
             for (int c = 0; c < 2; ++c)
             {
                 float y = line[c].tap (cur);
                 if (fade < 1.0f) y += fade * (line[c].tap (tgt) - y);
                 y = lp[c].process (hp[c].process (y));
-                out[c] = y;
-                line[c].push (in[c] + fbS * std::tanh (1.4f * y) / 1.4f);
+                y2[c] = y;
             }
+            // estereo ping-pong: la primera repeticion sale por la izquierda, la segunda por la derecha
+            line[0].push (0.5f * (in[0] + in[1]) + fbS * std::tanh (1.4f * y2[1]) / 1.4f);
+            line[1].push (y2[0] * 0.9f);
+            out[0] = 1.1f * y2[0] + 0.12f * y2[1]; out[1] = 1.1f * y2[1] + 0.12f * y2[0];
             if (fade < 1.0f) { fade += inc; if (fade >= 1.0f) { cur = tgt; fade = 1; } }
         }
     private:

@@ -12,8 +12,8 @@ jobs:
     name: ${{ matrix.project }} (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     env:
-      PNAME: ${{ matrix.project == 'Dark4K' && format('Dark4K-v{0}', '5.0') || matrix.project == 'DarkVox' && 'DarkVox-v0.1' || matrix.project }}
-      PVER: ${{ matrix.project == 'Dark4K' && '5.0.0' || matrix.project == 'DarkVox' && '0.1.0' || '1.0.0' }}
+      PNAME: ${{ matrix.project == 'Dark4K' && format('Dark4K-v{0}', '5.0') || matrix.project == 'DarkVox' && 'DarkVox-v0.2' || matrix.project }}
+      PVER: ${{ matrix.project == 'Dark4K' && '5.0.0' || matrix.project == 'DarkVox' && '0.2.0' || '1.0.0' }}
     strategy:
       fail-fast: false
       matrix:
