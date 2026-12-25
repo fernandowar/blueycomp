@@ -77,27 +77,63 @@ namespace vox
     };
 
     //==========================================================================
-    // Aire: dos bandas de agudos en paralelo, sin saturacion. La curva sale de medir el Fresh Air (Mid 53 / High 49):
-    // hueco suave en 4 kHz y subida fuerte sobre 6 kHz. Lo suave se levanta entero; lo fuerte (eses) casi nada.
+    // Aire: dos pasa-altos de 2o orden sumados en paralelo, sin saturacion. Curva digitalizada cuadro a cuadro del
+    // Fresh Air: HIGH = 8.97 kHz (Q 0.70), MID = 2.94 kHz (Q 0.64), mas la leve subida general que agrega cada perilla.
+    // MID es muy dinamico (levanta lo suave y casi no toca los golpes); HIGH casi no depende del nivel.
     class Air
     {
     public:
+        struct Settings { float mid = 0, high = 0, gain = 1; };
+
+        // perillas 0..100. Entre 0 y 49, y en 100, la ley de HIGH esta medida; el tramo 50-99 se interpola.
+        static Settings settings (float midKnob, float highKnob)
+        {
+            static const float a[9] { 0, 5, 10, 20, 30, 40, 49, 72, 100 };
+            static const float k[9] { 0, 0.485f, 0.79f, 1.47f, 2.15f, 2.88f, 3.56f, 5.65f, 8.80f };
+            static const float g[9] { 0, 0.43f, 0.62f, 0.95f, 1.14f, 1.32f, 1.43f, 1.66f, 1.79f };
+            auto at = [] (const float* t, float x) { x = std::clamp (x, 0.0f, 100.0f); int i = 0; while (i < 7 && x > a[i + 1]) ++i; return t[i] + (t[i + 1] - t[i]) * (x - a[i]) / (a[i + 1] - a[i]); };
+            Settings s;
+            s.high = 1.08f * at (k, highKnob);
+            s.mid  = 1.20f * at (k, midKnob) / 3.92f;
+            s.gain = dbToLin (at (g, highKnob) + 0.66f * at (g, midKnob));
+            return s;
+        }
+
         void prepare (double s)
         {
-            sr = s; mid.highPass (sr, 7543.8, 0.364); high.highPass (sr, 8577.4, 1.331);
-            atk = coef (0.0008f, sr); rel = coef (0.045f, sr); reset();
+            sr = s; mid.highPass (sr, 2937.0, 0.643); high.highPass (sr, 8974.0, 0.70); fHigh = 8974.0f;
+            hold = (int) (0.012 * sr); rel = coef (0.050f, sr);
+            look = latencyFor (sr); avg = look / 2; reset();
         }
-        void reset() { mid.reset(); high.reset(); eM = eH = 0; }
-        // amt = 1 equivale a los ajustes medidos
-        inline float process (float x, float amt)
+        // sobre ~60, el corte de HIGH baja un poco (medido: 8.97 -> 8.65 kHz). Se llama una vez por bloque.
+        void setHighKnob (float a)
+        {
+            const float f = a <= 62 ? 8974.0f : a <= 84 ? 8974.0f - (a - 62) * 13.3f : 8681.0f - (a - 84) * 2.1f;
+            if (std::abs (f - fHigh) > 1.0f) { fHigh = f; high.highPass (sr, f, f > 8900 ? 0.70 : 0.715); }
+        }
+        static int latencyFor (double s) { return 2 * (int) std::lround (0.00055 * s); }      // ~1 ms de anticipacion
+        void reset()
+        {
+            mid.reset(); high.reset(); eM = eH = 0; hM = hH = 0; w = 0;
+            for (auto* l : { dx, dm, dh }) std::fill (l, l + kLen, 0.0f);
+            std::fill (gm, gm + kLen, 1.0f); std::fill (gh, gh + kLen, 1.0f); sM = sH = (double) avg;
+        }
+        inline float process (float x, const Settings& s)
         {
             const float m = mid.process (x), h = high.process (x);
-            follow (eM, std::abs (m)); follow (eH, std::abs (h));
-            return x + amt * (1.664f * m / (1.0f + eM * 18.0f) + 1.026f * h / (1.0f + eH * 18.0f));
+            follow (eM, hM, std::abs (m)); follow (eH, hH, std::abs (h));
+            const int i = w & (kLen - 1), o = (w - look) & (kLen - 1), q = (w - avg) & (kLen - 1); ++w;
+            dx[i] = x; dm[i] = m; dh[i] = h;
+            gm[i] = 1.0f / (1.0f + eM * kMidDyn); gh[i] = 1.0f / (1.0f + eH * kHighDyn);
+            sM += gm[i] - gm[q]; sH += gh[i] - gh[q];
+            return s.gain * (dx[o] + (float) (s.mid * dm[o] * sM + s.high * dh[o] * sH) / (float) avg);
         }
     private:
-        inline void follow (float& e, float a) const { e += (a > e ? atk : rel) * (a - e); }
-        double sr = 88200; Biquad mid, high; float eM = 0, eH = 0, atk = 0, rel = 0;
+        // pico con retencion: en tonos sostenidos la ganancia queda quieta y no agrega distorsion
+        inline void follow (float& e, int& c, float a) const { if (a >= e) { e = a; c = hold; } else if (c > 0) --c; else e += rel * (a - e); }
+        double sr = 44100; static constexpr int kLen = 512; static constexpr float kMidDyn = 22.0f, kHighDyn = 0.45f;
+        float dx[kLen] {}, dm[kLen] {}, dh[kLen] {}, gm[kLen] {}, gh[kLen] {}; double sM = 0, sH = 0; int w = 0, look = 48, avg = 24; float fHigh = 8974.0f;
+        Biquad mid, high; float eM = 0, eH = 0, rel = 0; int hM = 0, hH = 0, hold = 500;
     };
 
     //==========================================================================

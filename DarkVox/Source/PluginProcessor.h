@@ -52,7 +52,7 @@ public:
 private:
     void timerCallback() override { if (os != nullptr) updateLatency(); runKeyDetection(); }
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
-    enum P { pTune, pLive, pKey, pScale, pAuto, pRetune, pHuman, pComp, pPeak, pGain, pLimit, pAirOn, pAir,
+    enum P { pTune, pLive, pKey, pScale, pAuto, pRetune, pHuman, pComp, pPeak, pGain, pLimit, pAirOn, pAirMid, pAirHigh,
              pDly, pDlyDiv, pDlyFb, pDlyMix, pRev, pRevMix, pOut, pBypass, pCount };
     std::atomic<float>* v[pCount] {};
     void updateLatency();
@@ -61,7 +61,7 @@ private:
     vox::Tuner tuner; vox::OptoComp opto; vox::Air air[2]; vox::TopLift top[2]; vox::EchoDelay echo; vox::Plate plate; vox::KeyDetector keyDet;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
     std::vector<float> dry[2]; int dryPos = 0; juce::AudioBuffer<float> work;
-    juce::SmoothedValue<float> sGain, sAir, sDly, sRev, sDlyIn, sRevIn, sOut, sWet, sComp, sTube;
+    juce::SmoothedValue<float> sGain, sAirMid, sAirHigh, sAirGain, sDly, sRev, sDlyIn, sRevIn, sOut, sWet, sComp, sTube;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DarkVoxAudioProcessor)
 };

@@ -29,7 +29,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkVoxAudioProcessor::layou
     juce::NormalisableRange<float> rt (0, 400, 1); rt.setSkewForCentre (50);
     fl ("retune", "Retune Speed", rt, 10, "ms", 0); fl ("human", "Humanize", pct, 30, "%", 0);
     sw ("comp", "Comp On", true); fl ("peak", "Peak Reduction", pct, 0, "", 0); fl ("gain", "Comp Gain", { 0, 24, 0.1f }, 0, "dB", 1); sw ("limit", "Comp Limit", false);
-    sw ("airon", "Air On", true); fl ("air", "Air", pct, 0, "%", 0);
+    sw ("airon", "Air On", true); fl ("airmid", "Mid Air", pct, 0, "", 0); fl ("airhigh", "High Air", pct, 0, "", 0);
     sw ("dly", "Delay On", true);
     l.add (std::make_unique<C> (id ("dlydiv"), "Delay Time", juce::StringArray { "1/4", "1/8" }, 0));
     fl ("dlyfb", "Delay Feedback", { 0, 90, 1 }, 30, "%", 0); fl ("dlymix", "Delay Mix", pct, 0, "%", 0);
@@ -44,7 +44,7 @@ DarkVoxAudioProcessor::DarkVoxAudioProcessor()
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", layout())
 {
-    static const char* ids[pCount] = { "tune", "live", "key", "scale", "autokey", "retune", "human", "comp", "peak", "gain", "limit", "airon", "air",
+    static const char* ids[pCount] = { "tune", "live", "key", "scale", "autokey", "retune", "human", "comp", "peak", "gain", "limit", "airon", "airmid", "airhigh",
                                        "dly", "dlydiv", "dlyfb", "dlymix", "rev", "revmix", "out", "bypass" };
     for (int i = 0; i < pCount; ++i) v[i] = apvts.getRawParameterValue (ids[i]);
     startTimerHz (10);
@@ -71,8 +71,8 @@ void DarkVoxAudioProcessor::prepareToPlay (double s, int block)
     tuner.setLive (v[pLive]->load() > 0.5f); tuner.prepare (sr);
     opto.prepare (sr); opto.finishPrepare();
     os = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
-    os->initProcessing ((size_t) maxBlock); osLat = (int) std::lround (os->getLatencyInSamples());
-    for (auto& a : air) a.prepare (sr * 2);
+    os->initProcessing ((size_t) maxBlock); osLat = (int) std::lround (os->getLatencyInSamples()) + vox::Air::latencyFor (sr);
+    for (auto& a : air) a.prepare (sr);
     for (auto& t : top) t.prepare (sr * 2);
     echo.prepare (sr); plate.prepare (sr); plate.setDecayGain (0.748f);        // medido: RT60 = 4.0 s
     keyDet.prepare (sr);
@@ -80,7 +80,7 @@ void DarkVoxAudioProcessor::prepareToPlay (double s, int block)
     dryPos = 0; work.setSize (4, maxBlock);
     auto on = [this] (P p) { return v[p]->load() > 0.5f ? 1.0f : 0.0f; };
     auto init = [this] (juce::SmoothedValue<float>& x, float val, double t = 0.02) { x.reset (sr, t); x.setCurrentAndTargetValue (val); };
-    init (sGain, vox::dbToLin (v[pGain]->load())); init (sAir, 0); init (sDly, 0); init (sRev, 0); init (sDlyIn, on (pDly)); init (sRevIn, on (pRev));
+    init (sGain, vox::dbToLin (v[pGain]->load())); init (sAirMid, 0); init (sAirHigh, 0); init (sAirGain, 1); init (sDly, 0); init (sRev, 0); init (sDlyIn, on (pDly)); init (sRevIn, on (pRev));
     init (sOut, vox::dbToLin (v[pOut]->load())); init (sWet, 1 - on (pBypass)); init (sComp, on (pComp)); init (sTube, on (pComp));
     updateLatency();
 }
@@ -120,7 +120,9 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     opto.set (v[pPeak]->load(), v[pLimit]->load() > 0.5f);
     const bool compOn = v[pComp]->load() > 0.5f;
     sComp.setTargetValue (compOn ? 1.0f : 0.0f); sGain.setTargetValue (vox::dbToLin (v[pGain]->load()));
-    sAir.setTargetValue (v[pAirOn]->load() > 0.5f ? std::pow (v[pAir]->load() * 0.02f, 1.2f) : 0.0f);
+    const auto as = v[pAirOn]->load() > 0.5f ? vox::Air::settings (v[pAirMid]->load(), v[pAirHigh]->load()) : vox::Air::Settings();
+    for (auto& a : air) a.setHighKnob (v[pAirHigh]->load());
+    sAirMid.setTargetValue (as.mid); sAirHigh.setTargetValue (as.high); sAirGain.setTargetValue (as.gain);
     auto send = [] (float p) { p *= 0.01f; return p * p; };
     sDly.setTargetValue (send (v[pDlyMix]->load())); sRev.setTargetValue (send (v[pRevMix]->load()) * 1.6f);
     sDlyIn.setTargetValue (v[pDly]->load() > 0.5f ? 1.0f : 0.0f); sRevIn.setTargetValue (v[pRev]->load() > 0.5f ? 1.0f : 0.0f);   // al apagar, la cola termina sola
@@ -149,28 +151,29 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             const float m = sComp.getNextValue(), g = opto.process (w[0][i], w[1][i]), k = 1.0f + m * (g * sGain.getNextValue() - 1.0f);
             grMax = juce::jmax (grMax, opto.gr * m); w[0][i] *= k; w[1][i] *= k;
         }
-        // 3) valvulas + aire a 2x
+        // 3) valvulas a 2x
         {
             juce::dsp::AudioBlock<float> bl (w, 2, (size_t) n); auto up = os->processSamplesUp (bl);
             sTube.setTargetValue (compOn ? 1.0f : 0.0f);
             float* u0 = up.getChannelPointer (0); float* u1 = up.getChannelPointer (1);
             for (int i = 0; i < n; ++i)
             {
-                const float t = sTube.getNextValue(), a = sAir.getNextValue();
+                const float t = sTube.getNextValue();
                 for (int k = 0; k < 2; ++k)
                     for (int c = 0; c < 2; ++c)
                     {
                         float& x = (c == 0 ? u0 : u1)[2 * i + k];
                         x += t * (vox::tube (top[c].b.process (x)) - x);
-                        x = air[c].process (x, a);
                     }
             }
             os->processSamplesDown (bl);
         }
-        // 4) delay y plate en paralelo, salida y bypass
+        // 4) aire, delay y plate en paralelo, salida y bypass
         for (int i = 0; i < n; ++i)
         {
             const float dI = sDlyIn.getNextValue(), rI = sRevIn.getNextValue(), dM = sDly.getNextValue(), rM = sRev.getNextValue(), o = sOut.getNextValue(), wet = sWet.getNextValue();
+            const vox::Air::Settings aset { sAirMid.getNextValue(), sAirHigh.getNextValue(), sAirGain.getNextValue() };
+            for (int c = 0; c < 2; ++c) w[c][i] = air[c].process (w[c][i], aset);
             const float ein[2] = { w[0][i] * dI, w[1][i] * dI }; float e[2], r0, r1;
             echo.process (ein, e); plate.process (w[0][i] * rI, w[1][i] * rI, r0, r1);
             const float y[2] = { (w[0][i] + dM * e[0] + rM * r0) * o, (w[1][i] + dM * e[1] + rM * r1) * o };

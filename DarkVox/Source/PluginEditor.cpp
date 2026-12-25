@@ -130,7 +130,7 @@ DarkVoxAudioProcessorEditor::DarkVoxAudioProcessorEditor (DarkVoxAudioProcessor&
     const int y = kStrip + 14, ky = kStrip + 108;
     toggle ("comp", "COMP", { 26, y, 80, 24 }, "title"); toggle ("limit", "LIMIT", { 190, y, 62, 24 }, "pill");
     knob ("peak", "PEAK RED.", 76, ky, 42, "comp", 0); knob ("gain", "GAIN", 198, ky, 34, "comp", 0);
-    toggle ("airon", "AIR", { 292, y, 70, 24 }, "title"); knob ("air", "AMOUNT", 350, ky, 42, "airon", 0);
+    toggle ("airon", "AIR", { 292, y, 70, 24 }, "title"); knob ("airmid", "MID", 313, ky, 31, "airon", 0); knob ("airhigh", "HIGH", 379, ky, 31, "airon", 0);
     toggle ("dly", "DELAY", { 434, y, 80, 24 }, "title"); knob ("dlymix", "MIX", 482, ky, 42, "dly", 0); knob ("dlyfb", "FEEDBACK", 594, ky, 34, "dly", 30);
     toggle ("rev", "PLATE", { 676, y, 80, 24 }, "title"); knob ("revmix", "MIX", 730, ky, 42, "rev", 0);
     knob ("out", "OUTPUT", 860, ky, 34, "", 0);
@@ -235,15 +235,15 @@ void DarkVoxAudioProcessorEditor::paint (juce::Graphics& g)
 
     drawRing (g); drawKeyStatus (g);
     g.setFont (semi (14)); g.setColour (dim); g.drawText ("KEY", 688, 76, 60, 20, juce::Justification::centredLeft, false); g.drawText ("SCALE", 772, 76, 80, 20, juce::Justification::centredLeft, false);
-    g.setFont (med (14)); g.drawText (isOn ("live") ? "Para grabar: 3 ms" : "Para mezclar: 30 ms", 774, 284, 170, 30, juce::Justification::centredLeft, false);
+    g.setFont (med (14)); g.drawText (isOn ("live") ? "Para grabar: 4 ms" : "Para mezclar: 31 ms", 774, 284, 170, 30, juce::Justification::centredLeft, false);
 
     for (auto& k : knobs)
     {
         const bool on = k->onId.isEmpty() || isOn (k->onId); const bool big = k->r > 60;
         const int top = k->c.y - k->r; 
-        g.setFont (semi (big ? 17.0f : 14.0f)); g.setColour (on ? (big ? text : dim) : off); g.drawText (k->title, k->c.x - 60, top - 22, 120, 20, juce::Justification::centred, false);
+        g.setFont (semi (big ? 17.0f : 14.0f)); g.setColour (on ? (big ? text : dim) : off); g.drawText (k->title, k->c.x - (k->r < 32 ? 33 : 60), top - 22, k->r < 32 ? 66 : 120, 20, juce::Justification::centred, false);
         auto* p = processor.apvts.getParameter (k->s.getName()); auto t = p->getCurrentValueAsText(); const auto u = p->getLabel(); if (u.isNotEmpty()) t << (u == "%" ? "" : " ") << u;
-        g.setFont (semi (big ? 22.0f : 16.0f)); g.setColour (on ? text : off); g.drawText (t, k->c.x - 60, k->c.y + k->r - (big ? 4 : 2), 120, 24, juce::Justification::centred, false);
+        g.setFont (semi (big ? 22.0f : 16.0f)); g.setColour (on ? text : off); g.drawText (t, k->c.x - (k->r < 32 ? 33 : 60), k->c.y + k->r - (big ? 4 : 2), k->r < 32 ? 66 : 120, 24, juce::Justification::centred, false);
     }
     // extremos del RETUNE
     g.setFont (med (14)); g.setColour (dim); g.drawText (juce::String::fromUTF8 ("Robótico"), 352, 262, 60, 18, juce::Justification::centred, false); g.drawText ("Natural", 472, 262, 60, 18, juce::Justification::centred, false);
