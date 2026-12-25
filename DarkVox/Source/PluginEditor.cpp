@@ -141,7 +141,7 @@ DarkVoxAudioProcessorEditor::DarkVoxAudioProcessorEditor (DarkVoxAudioProcessor&
 {
     tips.setLookAndFeel (&laf);
     toggle ("tune", "TUNE", { 26, 66, 90, 26 }, "title");
-    knob ("retune", "RETUNE", 442, 196, 72, "tune", 10); knob ("human", "HUMANIZE", 590, 214, 40, "tune", 30);
+    knob ("retune", "RETUNE", 442, 196, 72, "tune", 0); knob ("human", "HUMANIZE", 590, 214, 40, "tune", 0);
 
     for (auto* b : { &keyBox, &scaleBox }) { b->setLookAndFeel (&laf); addAndMakeVisible (*b); }
     keyBox.addItemList (DarkVoxAudioProcessor::keyNames(), 1); scaleBox.addItemList (DarkVoxAudioProcessor::scaleNames(), 1);

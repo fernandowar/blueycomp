@@ -27,7 +27,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkVoxAudioProcessor::layou
     l.add (std::make_unique<C> (id ("scale"), "Scale", scaleNames(), 5));      // parte en cromatica hasta detectar la escala
     sw ("autokey", "Auto Key", true);
     juce::NormalisableRange<float> rt (0, 400, 1); rt.setSkewForCentre (50);
-    fl ("retune", "Retune Speed", rt, 10, "ms", 0); fl ("human", "Humanize", pct, 30, "%", 0);
+    fl ("retune", "Retune Speed", rt, 0, "ms", 0); fl ("human", "Humanize", pct, 0, "%", 0);
     sw ("comp", "Comp On", true); fl ("peak", "Peak Reduction", pct, 0, "", 0); fl ("gain", "Comp Gain", { 0, 24, 0.1f }, 0, "dB", 1); sw ("limit", "Comp Limit", false);
     sw ("airon", "Air On", true); fl ("airmid", "Mid Air", pct, 0, "", 0); fl ("airhigh", "High Air", pct, 0, "", 0);
     sw ("dly", "Delay On", true);
@@ -35,7 +35,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkVoxAudioProcessor::layou
     fl ("dlyfb", "Delay Feedback", { 0, 90, 1 }, 30, "%", 0); fl ("dlymix", "Delay Mix", pct, 0, "%", 0);
     sw ("rev", "Plate On", true); fl ("revmix", "Plate Mix", pct, 0, "%", 0);
     {
-        juce::NormalisableRange<float> lc (20, 400, 1); lc.setSkewForCentre (110);
+        juce::NormalisableRange<float> lc (20, 200, 1); lc.setSkewForCentre (90);
         l.add (std::make_unique<F> (id ("lowcut"), "Low Cut", lc, 20, A().withLabel ("Hz").withStringFromValueFunction ([] (float x, int) { return x <= 20.5f ? juce::String ("OFF") : juce::String ((int) std::lround (x)); })));
     }
     fl ("deess", "De-Ess", pct, 0, "", 0);

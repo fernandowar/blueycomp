@@ -202,7 +202,13 @@ namespace vox
 
         // mascara de 12 bits con las notas permitidas (bit 0 = Do)
         void setScaleMask (int m) { scale = (m & 0xfff) == 0 ? 0xfff : (m & 0xfff); }
-        void setRetune (float ms) { retuneMs = ms; }
+        // 0-25: curva acelerada, para que todo lo que esta bajo 5 suene duro (5 -> 1 ms, 10 -> 4 ms, 25 -> 25 ms).
+        // El timbre sigue a la nota cuando el RETUNE es rapido (sonido robotico clasico) y se conserva desde ~20.
+        void setRetune (float ms)
+        {
+            retuneMs = ms < 25.0f ? ms * ms / 25.0f : ms;
+            follow = std::clamp ((20.0f - ms) / 15.0f, 0.0f, 1.0f); hard = std::clamp (1.0f - ms / 10.0f, 0.0f, 1.0f);
+        }
         void setHumanize (float h01) { humanize = h01; }
         void setEnabled (bool e) { enabled = e; }
 
@@ -316,7 +322,7 @@ namespace vox
         }
         //---------------------------------------------------------------- motor normal
         struct Mark { double pos; float period; bool voiced; };         // period = distancia a la marca siguiente (estimada)
-        struct Grain { double s, m; float lL, lR; bool on; };
+        struct Grain { double s, m; float lL, lR; bool on; float k; };         // k = velocidad de lectura del ciclo (timbre)
         static constexpr int kMarks = 64;
 
         void resetSynth()
@@ -376,15 +382,14 @@ namespace vox
                 if (p < nextS - left - 1.0 && guard == 0) break;     // todavia no hace falta: esperar informacion mas fresca
                 if (p < nextS - left - 1.0) break;
                 lastMk = bi;
-                for (auto& g : grains) if (! g.on) { g = { nextS, a.pos, left, a.period, true }; break; }
-
                 // distancia al ciclo siguiente
                 const float centre = 1.5f * a.period; const double age = (double) (w - 1) - nextS;
                 const int back = (int) std::clamp ((float) (age - centre) / (float) det.hopSamples(), 0.0f, 62.0f);
                 const float per = histP[(histW - 1 - back) & 63], c = hist[(histW - 1 - back) & 63];
-                double step = a.period;
-                if (enabled && a.voiced && per > 1) step = (double) per * std::exp2 (-(double) c / 12.0);
+                double step = a.period; float k = 1;
+                if (enabled && a.voiced && per > 1) { step = (double) per * std::exp2 (-(double) c / 12.0); k = std::exp2 (follow * std::clamp (c, -3.0f, 3.0f) / 12.0f); }
                 else step += std::clamp (a.pos - nextS, -0.15 * step, 0.15 * step);   // consonantes y apagado: vuelve al tiempo original
+                for (auto& g : grains) if (! g.on) { g = { nextS, a.pos, left, a.period, true, k }; break; }
                 nextS += std::max (step, 8.0);
             }
             float yl = 0, yr = 0, sum = 0;
@@ -395,7 +400,7 @@ namespace vox
                 if (t >= g.lR) { g.on = false; continue; }
                 if (t <= -g.lL) continue;
                 const float q = 0.5f + 0.5f * std::cos ((float) (kPi * t) / (t < 0 ? g.lL : g.lR));
-                const float dl = (float) ((double) (w - 1) - (g.m + t));
+                const float dl = (float) ((double) (w - 1) - (g.m + t * g.k));
                 yl += q * read (0, dl); if (r != nullptr) yr += q * read (1, dl); sum += q;
             }
             const float n = 1.0f / std::max (sum, 0.5f);
@@ -415,11 +420,20 @@ namespace vox
                 for (int k = (int) std::floor (midi) - 6; k <= (int) std::floor (midi) + 7; ++k)
                     if (allowed (k) && std::abs (midi - (float) k) < bd) { bd = std::abs (midi - (float) k); best = k; }
                 if (! wasVoiced) { note = best; held = 0; }
-                else if (best != note && (! allowed (note) || bd + 0.12f < std::abs (midi - (float) note))) { note = best; held = 0; }   // histeresis
+                else if (best != note && (! allowed (note) || bd + (0.12f - 0.07f * hard) < std::abs (midi - (float) note))) { note = best; held = 0; }   // histeresis
                 held += hopMs;
                 float tau = retuneMs;
-                if (humanize > 0 && held > 90.0f) tau += humanize * 260.0f * std::min (1.0f, (held - 90.0f) / 150.0f);
-                const float want = (float) note - midi;
+                if (humanize > 0 && held > 90.0f) tau += (1.0f - hard) * humanize * 260.0f * std::min (1.0f, (held - 90.0f) / 150.0f);
+                // LIVE no puede esperar a la deteccion: adelanta la curva de afinacion con su propia pendiente
+                float ahead = 0;
+                if (live)
+                {
+                    const float jump = midi - prevMidi;
+                    slope = wasVoiced && std::abs (jump) < 0.8f ? slope + 0.35f * (jump - slope) : 0.0f;
+                    ahead = std::clamp (slope * std::max (0.0f, (1.5f * det.period - d) / (float) det.hopSamples()), -1.2f, 1.2f);
+                }
+                prevMidi = midi;
+                const float want = (float) note - (midi + ahead);
                 if (! wasVoiced) corr = 0;
                 corr += (want - corr) * (tau < 0.5f ? 1.0f : 1.0f - std::exp (-hopMs / tau));
                 wasVoiced = true;
@@ -435,7 +449,7 @@ namespace vox
         std::vector<float> buf[2], sinc, tmp = std::vector<float> (512, 0.0f);
         float d = 0, dNew = 0; int xfPos = 0, xfLen = 0;
         float ratioNow = 1, corr = 0, midi = 0, held = 0, retuneMs = 10, humanize = 0;
-        float hist[64] {}, histP[64] {}; int histW = 0, sinceHop = 0, note = -1, scale = 0xfff;
+        float prevMidi = 0, slope = 0, follow = 0, hard = 0; float hist[64] {}, histP[64] {}; int histW = 0, sinceHop = 0, note = -1, scale = 0xfff;
         bool live = false, enabled = true, wasVoiced = false;
     };
 }
