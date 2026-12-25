@@ -202,12 +202,13 @@ namespace vox
 
         // mascara de 12 bits con las notas permitidas (bit 0 = Do)
         void setScaleMask (int m) { scale = (m & 0xfff) == 0 ? 0xfff : (m & 0xfff); }
-        // 0-25: curva acelerada, para que todo lo que esta bajo 5 suene duro (5 -> 1 ms, 10 -> 4 ms, 25 -> 25 ms).
-        // El timbre sigue a la nota cuando el RETUNE es rapido (sonido robotico clasico) y se conserva desde ~20.
+        // Constante de tiempo de la correccion, en ms. 0 = escalera dura. Medido en voces de reggaeton moderno
+        // (Feid, W Sound): equivalen a 9-13 ms, con entrada resbalada y un leve sobrepaso antes de asentarse.
+        // El timbre sigue a la nota (sonido clasico) hasta 20 y se conserva desde 40.
         void setRetune (float ms)
         {
-            retuneMs = ms < 25.0f ? ms * ms / 25.0f : ms;
-            follow = std::clamp ((20.0f - ms) / 15.0f, 0.0f, 1.0f); hard = std::clamp (1.0f - ms / 10.0f, 0.0f, 1.0f);
+            retuneMs = ms;
+            follow = std::clamp ((40.0f - ms) / 20.0f, 0.0f, 1.0f); hard = std::clamp (1.0f - ms / 6.0f, 0.0f, 1.0f);
         }
         void setHumanize (float h01) { humanize = h01; }
         void setEnabled (bool e) { enabled = e; }

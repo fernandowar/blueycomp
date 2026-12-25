@@ -11,6 +11,6 @@ Orden: Tune -> Low Cut -> Saturación Dark 4K -> Comp -> Air -> De-Ess -> Delay 
 - **Delay**: 1/4 o 1/8 al tempo del proyecto, estéreo ping-pong.
 - **Plate**: caída fija de 4.0 s con modulación.
 - **Low Cut**: 18 dB/oct, 20 (OFF) a 200 Hz.
-- **Saturación**: la del Dark 4K (transformador + Dark VCA con DEPTH), copiada 1:1, siempre activa y sin controles (`Console4K.h`, `IronEngine`).
+- **Saturación**: la del Dark 4K (transformador + Dark VCA con DEPTH), al 40 % en paralelo y suavizada en agudos, siempre activa y sin controles (`Console4K.h`, `IronEngine`).
 - **De-Ess**: solo actúa en las S, relativo al nivel de la voz.
 - **Air dinámico**: cada banda sube hasta 3 dB en lo suave y baja hasta 4.5 dB en lo fuerte.

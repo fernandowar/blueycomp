@@ -27,7 +27,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkVoxAudioProcessor::layou
     l.add (std::make_unique<C> (id ("scale"), "Scale", scaleNames(), 5));      // parte en cromatica hasta detectar la escala
     sw ("autokey", "Auto Key", true);
     juce::NormalisableRange<float> rt (0, 400, 1); rt.setSkewForCentre (50);
-    fl ("retune", "Retune Speed", rt, 0, "ms", 0); fl ("human", "Humanize", pct, 0, "%", 0);
+    fl ("retune", "Retune Speed", rt, 10, "ms", 0); fl ("human", "Humanize", pct, 0, "%", 0);
     sw ("comp", "Comp On", true); fl ("peak", "Peak Reduction", pct, 0, "", 0); fl ("gain", "Comp Gain", { 0, 24, 0.1f }, 0, "dB", 1); sw ("limit", "Comp Limit", false);
     sw ("airon", "Air On", true); fl ("airmid", "Mid Air", pct, 0, "", 0); fl ("airhigh", "High Air", pct, 0, "", 0);
     sw ("dly", "Delay On", true);

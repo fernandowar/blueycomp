@@ -2,7 +2,8 @@
 #include <juce_dsp/juce_dsp.h>
 #include "IronEngine.h"
 
-// Saturacion del Dark 4K, copiada tal cual y siempre activa (sin controles):
+// Saturacion del Dark 4K, mismo algoritmo, siempre activa y sin controles, pero sutil: se mezcla en paralelo (kAmount)
+// y lo que agrega se suaviza sobre 5 kHz para que el AIR no levante aspereza. Con kAmount = 1 y sin suavizar es identica:
 //   1) transformador (IronEngine, 4x): drive +3 dB, mezcla 50 %
 //   2) etapa del Dark VCA: tanh con drive 1.25, tolerancias L/R, bloqueo de DC y DEPTH 0.4
 // Si se ajusta en el Dark 4K, hay que copiar el cambio aca.
@@ -18,7 +19,7 @@ public:
         pos = 0;
         dcCoeff = 1.0f - juce::MathConstants<float>::twoPi * 15.0f / (float) sr;
         const auto onePole = [sr] (float f) { return 1.0f - std::exp (-juce::MathConstants<float>::twoPi * f / (float) sr); };
-        exCoeff = onePole (2500.0f); sideLoCoeff = onePole (150.0f); sideHiCoeff = onePole (1500.0f);
+        softC = onePole (kSoftHz); exCoeff = onePole (2500.0f); sideLoCoeff = onePole (150.0f); sideHiCoeff = onePole (1500.0f);
         clearState();
     }
     void reset() { if (os != nullptr) os->reset(); for (auto& i : iron) i.reset(); for (auto& l : line) std::fill (l.begin(), l.end(), 0.0f); clearState(); }
@@ -68,16 +69,21 @@ public:
                 side += kDepth * (0.45f * (side - sideHi) - 0.6f * sideLo);
                 wet[0] = mid + side; wet[1] = mid - side;
             }
-            for (int c = 0; c < numCh; ++c) io[c][i] = wet[c];
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float dry = dryAt (c, i); float add = wet[c] - dry;
+                soft1[c] += softC * (add - soft1[c]); soft2[c] += softC * (soft1[c] - soft2[c]); add = soft2[c];
+                io[c][i] = dry + kAmount * add;
+            }
         }
     }
 
 private:
     static constexpr int kIronOrder = 2;
-    static constexpr float kIronDriveDb = 3.0f, kIronMix = 0.5f, kSatDrive = 1.25f, kDepth = 0.4f;
+    static constexpr float kIronDriveDb = 3.0f, kIronMix = 0.5f, kSatDrive = 1.25f, kDepth = 0.4f, kAmount = 0.40f, kSoftHz = 5000.0f;
     void clearState()
     {
-        for (int c = 0; c < 2; ++c) { dcX[c] = dcY[c] = exLp[c] = 0; dryB[c].assign ((size_t) maxBlock, 0.0f); }
+        for (int c = 0; c < 2; ++c) { dcX[c] = dcY[c] = exLp[c] = soft1[c] = soft2[c] = 0; dryB[c].assign ((size_t) maxBlock, 0.0f); }
         sideLo = sideHi = 0; tmp.assign ((size_t) maxBlock, 0.0f);
     }
     float& dryAt (int c, int i) { return dryB[c][(size_t) i]; }
@@ -85,5 +91,5 @@ private:
 
     std::unique_ptr<juce::dsp::Oversampling<float>> os; iron::Channel iron[2];
     std::vector<float> line[2], dryB[2], tmp; int lat = 0, pos = 0, maxBlock = 512;
-    float dcX[2] {}, dcY[2] {}, dcCoeff = 0.999f, exLp[2] {}, exCoeff = 0.3f, sideLo = 0, sideHi = 0, sideLoCoeff = 0.02f, sideHiCoeff = 0.2f;
+    float dcX[2] {}, dcY[2] {}, dcCoeff = 0.999f, soft1[2] {}, soft2[2] {}, softC = 1, exLp[2] {}, exCoeff = 0.3f, sideLo = 0, sideHi = 0, sideLoCoeff = 0.02f, sideHiCoeff = 0.2f;
 };
