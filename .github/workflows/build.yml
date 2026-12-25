@@ -12,8 +12,8 @@ jobs:
     name: ${{ matrix.project }} (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     env:
-      PNAME: ${{ matrix.project == 'Dark4K' && format('Dark4K-v{0}', '5.0') || matrix.project }}
-      PVER: ${{ matrix.project == 'Dark4K' && '5.0.0' || '1.0.0' }}
+      PNAME: ${{ matrix.project == 'Dark4K' && format('Dark4K-v{0}', '5.0') || matrix.project == 'DarkVox' && 'DarkVox-v0.1' || matrix.project }}
+      PVER: ${{ matrix.project == 'Dark4K' && '5.0.0' || matrix.project == 'DarkVox' && '0.1.0' || '1.0.0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +27,7 @@ jobs:
           - { os: macos-latest,   name: macOS,   project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
           - { os: windows-latest, name: Windows, project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
           - { os: macos-latest,   name: macOS,   project: DarkMagic, product: "Dark Magic", slug: dark-magic }
+          - { os: macos-latest,   name: macOS,   project: DarkVox, product: "Dark Vox", slug: dark-vox }
           - { os: macos-latest,   name: macOS,   project: DarkBigSix, product: "Dark Big Six", slug: dark-big-six }
           - { os: macos-latest,   name: macOS,   project: DarkBigSixSend, product: "Dark Big Six Send", slug: dark-big-six-send }
           # - { os: macos-latest,   name: macOS,   project: DarkLevel, product: "Dark Level", slug: dark-level }
