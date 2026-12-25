@@ -3,9 +3,10 @@
 #include <juce_dsp/juce_dsp.h>
 #include "VoxFx.h"
 #include "KeyDetector.h"
+#include "Console4K.h"
 
 // Dark Vox: cadena de voz para musica urbana.
-// Entrada -> Afinador -> Compresor optico -> Aire -> (+ Delay, + Plate) -> Salida
+// Entrada -> Afinador -> Low Cut -> Saturacion Dark 4K (fija) -> Compresor optico -> Aire -> De-esser -> (+ Delay, + Plate) -> Salida
 class DarkVoxAudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
@@ -42,7 +43,7 @@ public:
     static const juce::StringArray& scaleNames();
 
     // para la interfaz
-    std::atomic<float> uiIn { -1 }, uiOut { -1 }, uiGr { 0 }, inPk { 0 }, outPk { 0 };
+    std::atomic<float> uiIn { -1 }, uiOut { -1 }, uiGr { 0 }, uiEss { 0 }, inPk { 0 }, outPk { 0 };
     std::atomic<bool> keyFromSidechain { false };
     std::atomic<int> foundKey { -1 }; std::atomic<bool> foundMinor { true };
     std::atomic<float> keyConfidence { 0 }, keySeconds { 0 };
@@ -53,12 +54,12 @@ private:
     void timerCallback() override { if (os != nullptr) updateLatency(); runKeyDetection(); }
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     enum P { pTune, pLive, pKey, pScale, pAuto, pRetune, pHuman, pComp, pPeak, pGain, pLimit, pAirOn, pAirMid, pAirHigh,
-             pDly, pDlyDiv, pDlyFb, pDlyMix, pRev, pRevMix, pOut, pBypass, pCount };
+             pDly, pDlyDiv, pDlyFb, pDlyMix, pRev, pRevMix, pOut, pBypass, pLowCut, pDeEss, pCount };
     std::atomic<float>* v[pCount] {};
     void updateLatency();
 
     double sr = 44100; int maxBlock = 512, osLat = 0; bool wasAuto = false; std::atomic<int> sideHold { 0 };
-    vox::Tuner tuner; vox::OptoComp opto; vox::Air air[2]; vox::TopLift top[2]; vox::EchoDelay echo; vox::Plate plate; vox::KeyDetector keyDet;
+    vox::Tuner tuner; vox::OptoComp opto; vox::Air air[2]; vox::TopLift top[2]; Console4K console; vox::LowCut lowCut; vox::DeEsser deEss; vox::EchoDelay echo; vox::Plate plate; vox::KeyDetector keyDet;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
     std::vector<float> dry[2]; int dryPos = 0; juce::AudioBuffer<float> work;
     juce::SmoothedValue<float> sGain, sAirMid, sAirHigh, sAirGain, sDly, sRev, sDlyIn, sRevIn, sOut, sWet, sComp, sTube;

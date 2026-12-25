@@ -80,6 +80,8 @@ namespace vox
     // Aire: dos pasa-altos de 2o orden sumados en paralelo, sin saturacion. Curva digitalizada cuadro a cuadro del
     // Fresh Air: HIGH = 8.97 kHz (Q 0.70), MID = 2.94 kHz (Q 0.64), mas la leve subida general que agrega cada perilla.
     // MID es muy dinamico (levanta lo suave y casi no toca los golpes); HIGH casi no depende del nivel.
+    // Encima, cada banda respira con la voz: compara su nivel del momento con su propio promedio y sube hasta +3 dB en lo
+    // suave o baja hasta -4.5 dB en lo fuerte. Con senal pareja (o un impulso) queda en la curva medida.
     class Air
     {
     public:
@@ -103,6 +105,7 @@ namespace vox
         {
             sr = s; mid.highPass (sr, 2937.0, 0.643); high.highPass (sr, 8974.0, 0.70); fHigh = 8974.0f;
             hold = (int) (0.012 * sr); rel = coef (0.050f, sr);
+            cFastUp = coef (0.006f, sr); cFastDn = coef (0.060f, sr); cSlowUp = coef (0.35f, sr); cSlowDn = coef (0.70f, sr); cDyn = coef (0.012f, sr);
             look = latencyFor (sr); avg = look / 2; reset();
         }
         // sobre ~60, el corte de HIGH baja un poco (medido: 8.97 -> 8.65 kHz). Se llama una vez por bloque.
@@ -116,6 +119,7 @@ namespace vox
         {
             mid.reset(); high.reset(); eM = eH = 0; hM = hH = 0; w = 0;
             for (auto* l : { dx, dm, dh }) std::fill (l, l + kLen, 0.0f);
+            for (int b = 0; b < 2; ++b) { fast[b] = slow[b] = 0; dyn[b] = 1; }
             std::fill (gm, gm + kLen, 1.0f); std::fill (gh, gh + kLen, 1.0f); sM = sH = (double) avg;
         }
         inline float process (float x, const Settings& s)
@@ -126,14 +130,98 @@ namespace vox
             dx[i] = x; dm[i] = m; dh[i] = h;
             gm[i] = 1.0f / (1.0f + eM * kMidDyn); gh[i] = 1.0f / (1.0f + eH * kHighDyn);
             sM += gm[i] - gm[q]; sH += gh[i] - gh[q];
-            return s.gain * (dx[o] + (float) (s.mid * dm[o] * sM + s.high * dh[o] * sH) / (float) avg);
+            const float bM = breathe (0, m), bH = breathe (1, h);
+            return s.gain * (dx[o] + (float) (s.mid * bM * dm[o] * sM + s.high * bH * dh[o] * sH) / (float) avg);
         }
+        float dynamicDb (int band) const { return linToDb (dyn[band]); }
     private:
+        inline float breathe (int b, float x)
+        {
+            const float a = std::abs (x);
+            fast[b] += (a > fast[b] ? cFastUp : cFastDn) * (a - fast[b]);
+            slow[b] += (a > slow[b] ? cSlowUp : cSlowDn) * (a - slow[b]);
+            // en silencio (bajo ~ -66 dBFS) vuelve a 1 para no levantar ruido
+            const float t = fast[b] > 0.0005f ? std::clamp (std::sqrt (slow[b] / fast[b]), 0.60f, 1.41f) : 1.0f;
+            dyn[b] += cDyn * (t - dyn[b]);
+            return dyn[b];
+        }
+        float fast[2] {}, slow[2] {}, dyn[2] { 1, 1 }, cFastUp = 0, cFastDn = 0, cSlowUp = 0, cSlowDn = 0, cDyn = 0;
         // pico con retencion: en tonos sostenidos la ganancia queda quieta y no agrega distorsion
         inline void follow (float& e, int& c, float a) const { if (a >= e) { e = a; c = hold; } else if (c > 0) --c; else e += rel * (a - e); }
         double sr = 44100; static constexpr int kLen = 512; static constexpr float kMidDyn = 22.0f, kHighDyn = 0.45f;
         float dx[kLen] {}, dm[kLen] {}, dh[kLen] {}, gm[kLen] {}, gh[kLen] {}; double sM = 0, sH = 0; int w = 0, look = 48, avg = 24; float fHigh = 8974.0f;
         Biquad mid, high; float eM = 0, eH = 0, rel = 0; int hM = 0, hH = 0, hold = 500;
+    };
+
+    //==========================================================================
+    // Filtro de graves: 18 dB/oct (mismo formato que el Dark 4K)
+    class LowCut
+    {
+    public:
+        void prepare (double s) { sr = s; f = tgt = 0; reset(); }
+        void reset() { for (int c = 0; c < 2; ++c) { x1[c] = y1[c] = 0; b[c].reset(); } }
+        void set (float hz) { tgt = hz; }                    // <= 20 Hz: apagado
+        void process (float* const* w, int numCh, int n)
+        {
+            const float goal = tgt > 20.5f ? tgt : 5.0f;
+            if (f <= 0) f = goal;
+            for (int i = 0; i < n; ++i)
+            {
+                if ((i & 15) == 0 && std::abs (f - goal) > 0.01f)
+                {
+                    f += 0.03f * (goal - f); if (std::abs (f - goal) < 0.02f) f = goal;
+                    dirty = true;
+                }
+                if (dirty) { for (auto& q : b) q.highPass (sr, f, 1.0); const double k = std::tan (kPi * f / sr); a1 = (float) ((1 - k) / (1 + k)); b0 = (float) (1 / (1 + k)); dirty = false; }
+                const float on = tgt > 20.5f ? 1.0f : 0.0f; mix += mixC * (on - mix);
+                for (int c = 0; c < numCh; ++c)
+                {
+                    const float x = w[c][i], y = b0 * (x - x1[c]) + a1 * y1[c]; x1[c] = x; y1[c] = y;
+                    w[c][i] = x + mix * (b[c].process (y) - x);
+                }
+            }
+            if (mix < 1.0e-5f) mix = 0;
+        }
+    private:
+        double sr = 44100; Biquad b[2]; float x1[2] {}, y1[2] {}, a1 = 0, b0 = 1, f = 0, tgt = 0, mix = 0, mixC = 0.002f; bool dirty = true;
+    };
+
+    //==========================================================================
+    // De-esser: solo actua cuando el sonido ES una S (los agudos dominan sobre el cuerpo de la voz) y la baja hasta
+    // un nivel relativo al de la propia voz, asi no depende de que tan fuerte venga la pista.
+    class DeEsser
+    {
+    public:
+        void prepare (double s)
+        {
+            sr = s;
+            for (int c = 0; c < 2; ++c) { h1[c].highPass (sr, 5200.0, 0.5412); h2[c].highPass (sr, 5200.0, 1.3066); l1[c].highPass (sr, 150.0); l2[c].lowPass (sr, 3000.0); }
+            up = coef (0.0008f, sr); dn = coef (0.012f, sr); voUp = coef (0.10f, sr); voDn = coef (2.5f, sr); att = coef (0.0008f, sr); rel = coef (0.035f, sr);
+            const double k = std::tan (kPi * std::min (4300.0, sr * 0.4) / sr); a = (float) ((1 - k) / (1 + k)); b = (float) (1 / (1 + k));
+            reset();
+        }
+        void reset() { for (int c = 0; c < 2; ++c) { h1[c].reset(); h2[c].reset(); l1[c].reset(); l2[c].reset(); for (int q = 0; q < 2; ++q) x1[q][c] = y1[q][c] = 0; } eS = eB = 0; voice = 0.02f; gr = 0; }
+        void set (float amount) { on = amount > 0.5f; margin = -1.0f + 0.23f * amount; most = std::min (18.0f, 4.0f + 0.18f * amount); }
+        inline void process (float& l, float& r)
+        {
+            float* x[2] { &l, &r }; float s = 0, bd = 0;
+            for (int c = 0; c < 2; ++c) { s = std::max (s, std::abs (h2[c].process (h1[c].process (*x[c])))); bd = std::max (bd, std::abs (l2[c].process (l1[c].process (*x[c])))); }
+            eS += (s > eS ? up : dn) * (s - eS); eB += (bd > eB ? up : dn) * (bd - eB);
+            if (eB > 0.002f && eB > eS) voice += (eB > voice ? voUp : voDn) * (eB - voice);     // nivel de la voz, medido solo en vocales
+            float t = 0;
+            if (on && eS > 0.0015f)
+            {
+                const float ratio = linToDb (eS / (eB + 1.0e-6f)), is = std::clamp ((ratio + 3.0f) / 6.0f, 0.0f, 1.0f);
+                t = std::clamp (0.85f * (linToDb (eS / voice) + margin + 6.0f), 0.0f, most) * is;
+            }
+            gr += (t > gr ? att : rel) * (t - gr);
+            const float g = std::exp (-0.05756463f * gr);                                       // mitad de los dB en cada polo
+            for (int q = 0; q < 2; ++q) for (int c = 0; c < 2; ++c) { const float in = *x[c], y = b * (in - x1[q][c]) + a * y1[q][c]; x1[q][c] = in; y1[q][c] = y; *x[c] = in - (1.0f - g) * y; }
+        }
+        float gr = 0;
+    private:
+        double sr = 44100; Biquad h1[2], h2[2], l1[2], l2[2]; bool on = false;
+        float x1[2][2] {}, y1[2][2] {}, a = 0, b = 1, eS = 0, eB = 0, voice = 0.02f, margin = 0, most = 0, up = 0, dn = 0, voUp = 0, voDn = 0, att = 0, rel = 0;
     };
 
     //==========================================================================

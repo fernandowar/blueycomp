@@ -5,7 +5,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "" FORCE)
 endif()
 
-project(DarkVox VERSION 0.2.0)
+project(DarkVox VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,7 +51,8 @@ juce_add_binary_data(DarkVoxFonts
 
 target_sources(DarkVox PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/IronEngine.cpp)
 
 target_compile_definitions(DarkVox PUBLIC
     JUCE_WEB_BROWSER=0

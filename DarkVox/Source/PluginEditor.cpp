@@ -53,6 +53,21 @@ void VoxLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, i
     juce::Path p; p.addRoundedRectangle (-lw * 0.5f, -r2 * 0.92f, lw, r2 * 0.46f, lw * 0.5f); g.fillPath (p, juce::AffineTransform::rotation (ang).translated (c));
 }
 
+// controles secundarios (LOW CUT, DE-ESS): barra horizontal fina
+void VoxLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle, juce::Slider& s)
+{
+    const float cy = (float) y + (float) h * 0.5f, l = (float) x, r = (float) (x + w); const bool lit = s.getValue() > s.getMinimum() + 0.5;
+    g.setColour (juce::Colour (0xff0b0b0a)); g.fillRoundedRectangle (l, cy - 3, r - l, 6, 3);
+    g.setColour (off); g.drawRoundedRectangle (l, cy - 3, r - l, 6, 3, 1.0f);
+    if (lit) { g.setColour (amber); g.fillRoundedRectangle (l, cy - 3, juce::jmax (6.0f, pos - l), 6, 3); }
+    const float gr = (float) (double) s.getProperties().getWithDefault ("gr", 0.0);        // reduccion actual del de-esser
+    if (gr > 0.01f) { g.setColour (teal); g.fillRoundedRectangle (l, cy + 7, (r - l) * juce::jlimit (0.0f, 1.0f, gr), 3, 1.5f); }
+    const juce::Rectangle<float> t (juce::jlimit (l, r - 12, pos - 6), cy - 9, 12, 18);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4b4944), t.getX(), t.getY(), juce::Colour (0xff1d1c1a), t.getX(), t.getBottom(), false)); g.fillRoundedRectangle (t, 3);
+    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawRoundedRectangle (t, 3, 1.0f);
+    g.setColour (lit ? text : dim); g.fillRect (t.getCentreX() - 1.0f, cy - 5.5f, 2.0f, 11.0f);
+}
+
 juce::Font VoxLookAndFeel::getComboBoxFont (juce::ComboBox&) { return semi (19.0f); }
 juce::Font VoxLookAndFeel::getPopupMenuFont() { return semi (17.0f); }
 void VoxLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int w, int h) { g.fillAll (panel); g.setColour (off); g.drawRect (0, 0, w, h); }
@@ -107,6 +122,15 @@ void DarkVoxAudioProcessorEditor::knob (const char* id, const char* title, int x
     knobs.push_back (std::move (k));
 }
 
+void DarkVoxAudioProcessorEditor::bar (const char* id, const char* title, juce::Rectangle<int> b, double reset)
+{
+    auto k = std::make_unique<Knob>(); k->title = title; k->bar = true;
+    k->s.setSliderStyle (juce::Slider::LinearHorizontal); k->s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0); k->s.setLookAndFeel (&laf); k->s.setName (id); k->s.setTitle (title);
+    addAndMakeVisible (k->s); k->att = std::make_unique<APVTS::SliderAttachment> (processor.apvts, id, k->s); k->s.setDoubleClickReturnValue (true, reset); k->s.setBounds (b);
+    k->s.onValueChange = [this, p = k.get()] { repaint (p->s.getBounds().expanded (90, 26)); };
+    knobs.push_back (std::move (k));
+}
+
 juce::TextButton& DarkVoxAudioProcessorEditor::toggle (const char* id, const juce::String& t, juce::Rectangle<int> b, const char* style, bool)
 {
     auto x = std::make_unique<Btn>(); x->b.setButtonText (t); x->b.setClickingTogglesState (true); x->b.setLookAndFeel (&laf); x->b.getProperties().set ("style", style); x->b.setBounds (b);
@@ -130,7 +154,8 @@ DarkVoxAudioProcessorEditor::DarkVoxAudioProcessorEditor (DarkVoxAudioProcessor&
     const int y = kStrip + 14, ky = kStrip + 108;
     toggle ("comp", "COMP", { 26, y, 80, 24 }, "title"); toggle ("limit", "LIMIT", { 190, y, 62, 24 }, "pill");
     knob ("peak", "PEAK RED.", 76, ky, 42, "comp", 0); knob ("gain", "GAIN", 198, ky, 34, "comp", 0);
-    toggle ("airon", "AIR", { 292, y, 70, 24 }, "title"); knob ("airmid", "MID", 313, ky, 31, "airon", 0); knob ("airhigh", "HIGH", 379, ky, 31, "airon", 0);
+    toggle ("airon", "AIR", { 292, y, 70, 24 }, "title"); knob ("airmid", "MID", 313, ky - 14, 31, "airon", 0); knob ("airhigh", "HIGH", 379, ky - 14, 31, "airon", 0);
+    bar ("deess", "DE-ESS", { 286, 522, 120, 28 }, 0); bar ("lowcut", "LOW CUT", { 422, 304, 164, 26 }, 20);
     toggle ("dly", "DELAY", { 434, y, 80, 24 }, "title"); knob ("dlymix", "MIX", 482, ky, 42, "dly", 0); knob ("dlyfb", "FEEDBACK", 594, ky, 34, "dly", 30);
     toggle ("rev", "PLATE", { 676, y, 80, 24 }, "title"); knob ("revmix", "MIX", 730, ky, 42, "rev", 0);
     knob ("out", "OUTPUT", 860, ky, 34, "", 0);
@@ -177,6 +202,7 @@ void DarkVoxAudioProcessorEditor::timerCallback()
     auto m = [] (float& s, float pk) { const float d = juce::Decibels::gainToDecibels (pk, -90.0f); s = d > s ? d : juce::jmax (d, s - 1.6f); };
     m (mIn, processor.inPk.exchange (0)); m (mOut, processor.outPk.exchange (0));
     for (auto& k : knobs) if (k->onId.isNotEmpty()) { const bool on = isOn (k->onId); if ((bool) k->s.getProperties().getWithDefault ("on", true) != on) { k->s.getProperties().set ("on", on); k->s.repaint(); repaint (k->c.x - 60, k->c.y - k->r - 26, 120, k->r * 2 + 52); } }
+    ess = juce::jmax (processor.uiEss.exchange (0.0f), ess * 0.8f); for (auto& k : knobs) if (k->bar && k->s.getName() == "deess") { k->s.getProperties().set ("gr", (double) (ess / 18.0f)); k->s.repaint(); }
     repaint (40, 52, 310, 290); repaint (684, 190, 260, 90); repaint (26, 516, 240, 30); repaint (900, kStrip + 10, 50, 200); repaint (590, 520, 60, 24);
 }
 
@@ -231,7 +257,7 @@ void DarkVoxAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawImage (back, getLocalBounds().toFloat());
     g.setFont (logo (27)); g.setColour (text); g.drawText ("DARK", 26, 10, 90, 32, juce::Justification::centredLeft, false);
     const float dw = juce::GlyphArrangement::getStringWidth (logo (27), "DARK "); g.setColour (amber); g.drawText ("VOX", 26 + (int) dw, 10, 90, 32, juce::Justification::centredLeft, false);
-    g.setFont (med (14)); g.setColour (dim); g.drawText ("v0.2", 150, 15, 40, 24, juce::Justification::centredLeft, false); g.drawText ("Dark Shape Studios", 640, 14, 164, 24, juce::Justification::centredRight, false);
+    g.setFont (med (14)); g.setColour (dim); g.drawText ("v0.3", 150, 15, 40, 24, juce::Justification::centredLeft, false); g.drawText ("Dark Shape Studios", 640, 14, 164, 24, juce::Justification::centredRight, false);
 
     drawRing (g); drawKeyStatus (g);
     g.setFont (semi (14)); g.setColour (dim); g.drawText ("KEY", 688, 76, 60, 20, juce::Justification::centredLeft, false); g.drawText ("SCALE", 772, 76, 80, 20, juce::Justification::centredLeft, false);
@@ -239,6 +265,14 @@ void DarkVoxAudioProcessorEditor::paint (juce::Graphics& g)
 
     for (auto& k : knobs)
     {
+        if (k->bar)
+        {
+            auto* p = processor.apvts.getParameter (k->s.getName()); auto t = p->getCurrentValueAsText(); if (p->getLabel().isNotEmpty() && t != "OFF") t << " " << p->getLabel(); if (t == "0") t = "OFF";
+            const auto b = k->s.getBounds().reduced (6, 0); const bool side = b.getY() < kStrip;           // LOW CUT lleva el texto a los lados
+            g.setFont (semi (14)); g.setColour (dim); g.drawText (k->title, side ? b.getX() - 78 : b.getX(), side ? b.getY() : b.getY() - 17, 74, side ? b.getHeight() : 18, juce::Justification::centredLeft, false);
+            g.setFont (semi (15)); g.setColour (t == "OFF" ? dim : text); g.drawText (t, side ? b.getRight() + 10 : b.getRight() - 60, side ? b.getY() : b.getY() - 17, 60, side ? b.getHeight() : 18, side ? juce::Justification::centredLeft : juce::Justification::centredRight, false);
+            continue;
+        }
         const bool on = k->onId.isEmpty() || isOn (k->onId); const bool big = k->r > 60;
         const int top = k->c.y - k->r; 
         g.setFont (semi (big ? 17.0f : 14.0f)); g.setColour (on ? (big ? text : dim) : off); g.drawText (k->title, k->c.x - (k->r < 32 ? 33 : 60), top - 22, k->r < 32 ? 66 : 120, 20, juce::Justification::centred, false);

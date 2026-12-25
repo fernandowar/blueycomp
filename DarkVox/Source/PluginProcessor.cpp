@@ -34,6 +34,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout DarkVoxAudioProcessor::layou
     l.add (std::make_unique<C> (id ("dlydiv"), "Delay Time", juce::StringArray { "1/4", "1/8" }, 0));
     fl ("dlyfb", "Delay Feedback", { 0, 90, 1 }, 30, "%", 0); fl ("dlymix", "Delay Mix", pct, 0, "%", 0);
     sw ("rev", "Plate On", true); fl ("revmix", "Plate Mix", pct, 0, "%", 0);
+    {
+        juce::NormalisableRange<float> lc (20, 400, 1); lc.setSkewForCentre (110);
+        l.add (std::make_unique<F> (id ("lowcut"), "Low Cut", lc, 20, A().withLabel ("Hz").withStringFromValueFunction ([] (float x, int) { return x <= 20.5f ? juce::String ("OFF") : juce::String ((int) std::lround (x)); })));
+    }
+    fl ("deess", "De-Ess", pct, 0, "", 0);
     fl ("out", "Output", { -24, 12, 0.1f }, 0, "dB", 1); sw ("bypass", "Bypass", false);
     return l;
 }
@@ -45,7 +50,7 @@ DarkVoxAudioProcessor::DarkVoxAudioProcessor()
       apvts (*this, nullptr, "PARAMS", layout())
 {
     static const char* ids[pCount] = { "tune", "live", "key", "scale", "autokey", "retune", "human", "comp", "peak", "gain", "limit", "airon", "airmid", "airhigh",
-                                       "dly", "dlydiv", "dlyfb", "dlymix", "rev", "revmix", "out", "bypass" };
+                                       "dly", "dlydiv", "dlyfb", "dlymix", "rev", "revmix", "out", "bypass", "lowcut", "deess" };
     for (int i = 0; i < pCount; ++i) v[i] = apvts.getRawParameterValue (ids[i]);
     startTimerHz (10);
 }
@@ -72,6 +77,7 @@ void DarkVoxAudioProcessor::prepareToPlay (double s, int block)
     opto.prepare (sr); opto.finishPrepare();
     os = std::make_unique<juce::dsp::Oversampling<float>> (2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     os->initProcessing ((size_t) maxBlock); osLat = (int) std::lround (os->getLatencyInSamples()) + vox::Air::latencyFor (sr);
+    console.prepare (sr, maxBlock); osLat += console.latency(); lowCut.prepare (sr); deEss.prepare (sr);
     for (auto& a : air) a.prepare (sr);
     for (auto& t : top) t.prepare (sr * 2);
     echo.prepare (sr); plate.prepare (sr); plate.setDecayGain (0.748f);        // medido: RT60 = 4.0 s
@@ -85,7 +91,7 @@ void DarkVoxAudioProcessor::prepareToPlay (double s, int block)
     updateLatency();
 }
 
-void DarkVoxAudioProcessor::reset() { tuner.reset(); opto.reset(); for (auto& a : air) a.reset(); echo.reset(); plate.reset(); if (os) os->reset(); for (auto& d : dry) std::fill (d.begin(), d.end(), 0.0f); }
+void DarkVoxAudioProcessor::reset() { tuner.reset(); console.reset(); lowCut.reset(); deEss.reset(); opto.reset(); for (auto& a : air) a.reset(); echo.reset(); plate.reset(); if (os) os->reset(); for (auto& d : dry) std::fill (d.begin(), d.end(), 0.0f); }
 
 void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
@@ -131,7 +137,9 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     uiBpm.store (bpm);
     echo.setTime (60.0 / bpm * ((int) v[pDlyDiv]->load() == 0 ? 1.0 : 0.5)); echo.setFeedback (v[pDlyFb]->load() * 0.01f);
 
-    float pi = 0, po = 0, grMax = 0;
+    lowCut.set (v[pLowCut]->load()); deEss.set (v[pDeEss]->load());
+
+    float pi = 0, po = 0, grMax = 0, esMax = 0;
     const int lat = tuner.latency() + osLat, dl = (int) dry[0].size();
     for (int st = 0; st < total; st += maxBlock)
     {
@@ -144,7 +152,10 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             dryPos = (dryPos + 1) % dl;
         }
         // 1) afinador
-        if (nIn == 1) { tuner.process (w[0], nullptr, n); juce::FloatVectorOperations::copy (w[1], w[0], n); } else tuner.process (w[0], w[1], n);
+        tuner.process (w[0], nIn > 1 ? w[1] : nullptr, n);
+        // 1b) filtro de graves y saturacion del Dark 4K (siempre activa)
+        lowCut.process (w, nIn, n); console.process (w, nIn, n);
+        if (nIn == 1) juce::FloatVectorOperations::copy (w[1], w[0], n);
         // 2) compresor optico: reduccion a frecuencia base
         for (int i = 0; i < n; ++i)
         {
@@ -168,12 +179,13 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             }
             os->processSamplesDown (bl);
         }
-        // 4) aire, delay y plate en paralelo, salida y bypass
+        // 4) aire, de-esser, delay y plate en paralelo, salida y bypass
         for (int i = 0; i < n; ++i)
         {
             const float dI = sDlyIn.getNextValue(), rI = sRevIn.getNextValue(), dM = sDly.getNextValue(), rM = sRev.getNextValue(), o = sOut.getNextValue(), wet = sWet.getNextValue();
             const vox::Air::Settings aset { sAirMid.getNextValue(), sAirHigh.getNextValue(), sAirGain.getNextValue() };
             for (int c = 0; c < 2; ++c) w[c][i] = air[c].process (w[c][i], aset);
+            deEss.process (w[0][i], w[1][i]); esMax = juce::jmax (esMax, deEss.gr);
             const float ein[2] = { w[0][i] * dI, w[1][i] * dI }; float e[2], r0, r1;
             echo.process (ein, e); plate.process (w[0][i] * rI, w[1][i] * rI, r0, r1);
             const float y[2] = { (w[0][i] + dM * e[0] + rM * r0) * o, (w[1][i] + dM * e[1] + rM * r1) * o };
@@ -182,6 +194,7 @@ void DarkVoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         }
     }
     uiIn.store (tuner.detectedMidi()); uiOut.store (tuner.targetNote()); uiGr.store (juce::jmax (grMax, uiGr.load() * 0.8f));
+    uiEss.store (juce::jmax (esMax, uiEss.load() * 0.8f));
     inPk.store (juce::jmax (pi, inPk.load())); outPk.store (juce::jmax (po, outPk.load()));
 }
 
