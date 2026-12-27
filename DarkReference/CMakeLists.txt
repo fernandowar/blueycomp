@@ -59,6 +59,10 @@ target_compile_definitions(DarkReference PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_MP3AUDIOFORMAT=1)
 
+if(MSVC)
+    target_compile_options(DarkReference PRIVATE /utf-8)   # tildes y eñes en los textos
+endif()
+
 target_link_libraries(DarkReference
     PRIVATE
         DarkReferenceFonts

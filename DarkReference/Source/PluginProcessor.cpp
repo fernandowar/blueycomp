@@ -19,6 +19,11 @@ DarkReferenceAudioProcessor::DarkReferenceAudioProcessor()
 {
     pAB = apvts.getRawParameterValue ("ab"); pMatch = apvts.getRawParameterValue ("match"); pTrim = apvts.getRawParameterValue ("trim");
     formats.registerBasicFormats();
+   #if JUCE_WINDOWS
+    // si el DAW se cerró mal pueden quedar temporales; los que están en uso Windows no los deja borrar
+    for (const auto& f : dab::Track::tempFolder().findChildFiles (File::findFiles, false, "*.raw"))
+        if (Time::getCurrentTime() - f.getLastModificationTime() > RelativeTime::hours (12)) f.deleteFile();
+   #endif
     for (auto* m : { &mA, &mB }) for (auto& p : m->peak) p = 0.0f;
     startTimer (500);
 }

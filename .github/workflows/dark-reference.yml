@@ -1,4 +1,4 @@
-name: Dark Reference (macOS)
+name: Dark Reference
 
 on:
   push:
@@ -17,6 +17,7 @@ jobs:
       matrix:
         include:
           - { os: macos-15-intel, name: macOS,   project: DarkReference, product: "Dark Reference", slug: dark-reference }
+          - { os: windows-latest, name: Windows, project: DarkReference, product: "Dark Reference", slug: dark-reference }
 
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +35,7 @@ jobs:
           codesign --force --deep -s - "build/${{ matrix.project }}_artefacts/Release/AU/${{ matrix.product }}.component"
 
       - name: Validar AU (auval, lo mismo que revisa Logic)
+        if: runner.os == 'macOS'
         continue-on-error: true
         run: |
           mkdir -p ~/Library/Audio/Plug-Ins/Components
@@ -67,6 +69,39 @@ jobs:
             --identifier com.darkshapestudios.${{ matrix.slug }} --version ${{ env.PVER }} \
             --install-location / installer/${{ env.PNAME }}-macOS-Installer.pkg
 
+      - name: Validar VST3 en Windows (pluginval)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pluginval.zip > /dev/null
+          ./pluginval.exe --strictness-level 5 --validate-in-process --validate "build/${{ matrix.project }}_artefacts/Release/VST3/${{ matrix.product }}.vst3"
+
+      - name: Instalador Windows (.exe)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          @'
+          [Setup]
+          AppName=${{ matrix.product }}
+          AppVersion=${{ env.PVER }}
+          AppPublisher=Dark Shape Studios
+          DefaultDirName={commoncf64}\VST3
+          CreateAppDir=no
+          Uninstallable=no
+          PrivilegesRequired=admin
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir=installer
+          OutputBaseFilename=${{ env.PNAME }}-Windows-Installer
+          Compression=lzma
+          [Files]
+          Source: "build\${{ matrix.project }}_artefacts\Release\VST3\${{ matrix.product }}.vst3\*"; DestDir: "{commoncf64}\VST3\${{ matrix.product }}.vst3"; Flags: recursesubdirs ignoreversion
+          '@ | Set-Content -Path installer.iss -Encoding ASCII
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+
       - name: Payload para instalador combinado (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -74,6 +109,14 @@ jobs:
           cp -R "build/${{ matrix.project }}_artefacts/Release/VST3/${{ matrix.product }}.vst3" payload/Library/Audio/Plug-Ins/VST3/
           cp -R "build/${{ matrix.project }}_artefacts/Release/AU/${{ matrix.product }}.component" payload/Library/Audio/Plug-Ins/Components/
           tar -czf payload-${{ matrix.project }}-macOS.tgz -C payload .
+
+      - name: Payload para instalador combinado (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path payload | Out-Null
+          Copy-Item -Recurse "build/${{ matrix.project }}_artefacts/Release/VST3/${{ matrix.product }}.vst3" payload/
+          Compress-Archive -Path "payload/${{ matrix.product }}.vst3" -DestinationPath "payload-${{ matrix.project }}-Windows.zip"
 
       - uses: actions/upload-artifact@v4
         with:
