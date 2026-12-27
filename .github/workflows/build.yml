@@ -2,6 +2,8 @@ name: Build plugins
 
 on:
   push:
+    branches-ignore: ['dark-reference**']   # esa rama usa dark-reference.yml (solo macOS y solo ese plugin)
+    tags: ['**']
   workflow_dispatch:
 
 # Version de Dark 4K: al subir (2.1 -> 2.2 -> 2.3 -> 2.4 -> 2.5 -> 2.6 -> 2.7 -> 2.8 -> 2.9 -> 3.0 -> 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.5 -> 3.6 -> 3.7 -> 3.8 -> 3.9 -> 4.0 -> 4.1 -> 4.2) cambiar "4.2"/"5.0.0" en este archivo,
@@ -26,6 +28,7 @@ jobs:
           # - { os: windows-latest, name: Windows, project: DarkLimiter, product: "Dark Limiter", slug: dark-limiter }
           - { os: macos-latest,   name: macOS,   project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
           - { os: windows-latest, name: Windows, project: DarkSampler, product: "Dark Sampler", slug: dark-sampler }
+          - { os: macos-15-intel, name: macOS,   project: DarkReference, product: "Dark Reference", slug: dark-reference }
           - { os: macos-latest,   name: macOS,   project: DarkMagic, product: "Dark Magic", slug: dark-magic }
           - { os: macos-latest,   name: macOS,   project: DarkBigSix, product: "Dark Big Six", slug: dark-big-six }
           - { os: macos-latest,   name: macOS,   project: DarkBigSixSend, product: "Dark Big Six Send", slug: dark-big-six-send }

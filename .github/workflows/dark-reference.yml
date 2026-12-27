@@ -1,0 +1,88 @@
+name: Dark Reference (macOS)
+
+on:
+  push:
+    branches: ['dark-reference**']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.project }} (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    env:
+      PNAME: DarkReference-v0.1
+      PVER: 0.1.0
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, name: macOS,   project: DarkReference, product: "Dark Reference", slug: dark-reference }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S ${{ matrix.project }} -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Sign ad-hoc (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep -s - "build/${{ matrix.project }}_artefacts/Release/VST3/${{ matrix.product }}.vst3"
+          codesign --force --deep -s - "build/${{ matrix.project }}_artefacts/Release/AU/${{ matrix.product }}.component"
+
+      - name: Validar AU (auval, lo mismo que revisa Logic)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/${{ matrix.project }}_artefacts/Release/AU/${{ matrix.product }}.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aufx Dkrf Dksh
+
+      - name: Instalador macOS (.pkg)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          PLUGIN="build/${{ matrix.project }}_artefacts/Release/VST3/${{ matrix.product }}.vst3"
+          AU="build/${{ matrix.project }}_artefacts/Release/AU/${{ matrix.product }}.component"
+          mkdir -p pkgroot/Library/Audio/Plug-Ins/VST3 pkgroot/Library/Audio/Plug-Ins/Components scripts installer
+          cp -R "$PLUGIN" pkgroot/Library/Audio/Plug-Ins/VST3/
+          cp -R "$AU" pkgroot/Library/Audio/Plug-Ins/Components/
+          cat > scripts/postinstall <<'EOF'
+          #!/bin/bash
+          P="/Library/Audio/Plug-Ins/VST3/${{ matrix.product }}.vst3"
+          xattr -cr "$P"
+          codesign --force --deep -s - "$P" || true
+          A="/Library/Audio/Plug-Ins/Components/${{ matrix.product }}.component"
+          xattr -cr "$A"
+          codesign --force --deep -s - "$A" || true
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          exit 0
+          EOF
+          chmod +x scripts/postinstall
+          pkgbuild --root pkgroot --scripts scripts \
+            --identifier com.darkshapestudios.${{ matrix.slug }} --version ${{ env.PVER }} \
+            --install-location / installer/${{ env.PNAME }}-macOS-Installer.pkg
+
+      - name: Payload para instalador combinado (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p payload/Library/Audio/Plug-Ins/VST3 payload/Library/Audio/Plug-Ins/Components
+          cp -R "build/${{ matrix.project }}_artefacts/Release/VST3/${{ matrix.product }}.vst3" payload/Library/Audio/Plug-Ins/VST3/
+          cp -R "build/${{ matrix.project }}_artefacts/Release/AU/${{ matrix.product }}.component" payload/Library/Audio/Plug-Ins/Components/
+          tar -czf payload-${{ matrix.project }}-macOS.tgz -C payload .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: payload-${{ matrix.project }}-${{ matrix.name }}
+          path: payload-*
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PNAME }}-${{ matrix.name }}-Installer
+          path: installer/*
+          if-no-files-found: warn
