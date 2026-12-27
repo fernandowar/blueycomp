@@ -17,20 +17,19 @@ struct Track
     std::vector<double> blocks;           // energía K cada 100 ms
     std::vector<float> blockPeak;         // pico de cada bloque
     double loudestSec = 0.0;              // dónde empiezan los 10 s más fuertes
-    double integratedE = 0.0;
+    Loud loud;                            // de la canción completa
     float integrated = -200.0f, peak = 0.0f;
     std::vector<float> wave;              // pico por columna, 0..1
 
     ~Track() { map.reset(); temp.deleteFile(); }
 
     double seconds() const { return sr > 0.0 ? (double) length / sr : 0.0; }
-    double rangeEnergy (double s0, double s1) const
+    Loud rangeLoud (double s0, double s1) const
     {
         const int a = juce::jlimit (0, (int) blocks.size(), (int) std::floor (s0 * 10.0));
         const int b = juce::jlimit (a, (int) blocks.size(), (int) std::ceil (s1 * 10.0));
-        return gatedMean (b - a, [&] (int i) { return blocks[(size_t) (a + i)]; });
+        return measure (b - a, [&] (int i) { return blocks[(size_t) (a + i)]; });
     }
-
     float rangePeak (double s0, double s1) const
     {
         const int a = juce::jlimit (0, (int) blockPeak.size(), (int) std::floor (s0 * 10.0));
@@ -192,11 +191,8 @@ private:
             sum += blocks[(size_t) i] - (i >= 100 ? blocks[(size_t) i - 100] : 0.0);
             if (i >= 99 && sum > best * 1.0001) { best = sum; loudestSec = (i - 99) * 0.1; }
         }
-        // integrado: ventanas de 400 ms con 75 % de solape
-        const int n = (int) blocks.size() - 3;
-        integratedE = n > 0 ? gatedMean (n, [this] (int i) { const auto j = (size_t) i; return 0.25 * (blocks[j] + blocks[j + 1] + blocks[j + 2] + blocks[j + 3]); })
-                            : gatedMean ((int) blocks.size(), [this] (int i) { return blocks[(size_t) i]; });
-        integrated = energyToLufs (integratedE);
+        loud = measure ((int) blocks.size(), [this] (int i) { return blocks[(size_t) i]; });
+        integrated = energyToLufs (loud.integrated);
     }
 };
 }

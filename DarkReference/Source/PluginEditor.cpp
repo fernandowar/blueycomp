@@ -23,10 +23,18 @@ namespace
     String u8 (const char* s) { return String::fromUTF8 (s); }
 
     // izquierda: la lista; derecha: espectro, onda y, abajo, A contra B con el switch al medio
-    const Rectangle<float> rLoad (20, 52, 196, 34), rGrid (20, 98, 196, 540), rSpec (256, 20, 804, 262), rWave (256, 294, 804, 82),
+    const Rectangle<float> rLoad (20, 52, 196, 34), rGrid (20, 98, 196, 540), rSpec (256, 20, 804, 226), rWave (256, 294, 804, 82),
                            rPlay (256, 388, 72, 32), rLoop (336, 388, 72, 32), rSync (416, 388, 72, 32), rInfo (506, 388, 312, 32), rTrim (906, 394, 112, 20),
                            rMeterA (256, 436, 270, 204), rMeterB (790, 436, 270, 204), rDiff (532, 440, 252, 20),
                            rA (540, 468, 118, 106), rB (658, 468, 118, 106), rMatch (540, 586, 236, 52);
+
+    // solo de bandas: cada boton ocupa su zona de frecuencias, justo bajo el espectro
+    Rectangle<float> soloRect (int k)
+    {
+        auto xOf = [] (float f) { return rSpec.getX() + rSpec.getWidth() * std::log10 (f / 20.0f) / 3.0f; };
+        const float x[4] { rSpec.getX(), xOf (DarkReferenceAudioProcessor::kLowHz), xOf (DarkReferenceAudioProcessor::kHighHz), rSpec.getRight() };
+        return { x[k] + (k > 0 ? 3.0f : 0.0f), 252.0f, x[k + 1] - x[k] - (k == 1 ? 6.0f : 3.0f), 32.0f };
+    }
 
     String clock (double s) { const int t = (int) s; return String (t / 60) + ":" + String (t % 60).paddedLeft ('0', 2); }
 }
@@ -119,9 +127,9 @@ void DarkReferenceView::drawMeter (Graphics& g, R r, const Bars& b, float st, Co
 
     const bool ok = st > -69.0f;
     const R num (in.getX(), in.getY() + 34, in.getWidth(), 52);
-    g.setColour (ok ? ink : dim); g.setFont (led (50.0f)); g.drawText (ok ? String (st, 1) : String ("--.-"), num, outer, false);
-    g.setColour (grey); g.setFont (label (12.5f));
+    g.setFont (label (12.5f));
     g.drawText ("LUFS", num.withHeight (24).translated (0, 4), inner, false); g.drawText ("short term", num.withHeight (18).translated (0, 24), inner, false);
+    g.setColour (ok ? ink : dim); g.setFont (led (50.0f)); g.drawText (ok ? String (st, 1) : String ("--.-"), num, outer, false);
 
     const R area (in.getX(), in.getY() + 108, in.getWidth(), 46);
     auto xOf = [&] (float db) { const float q = jlimit (0.0f, 1.0f, (db + 48.0f) / 48.0f); return mir ? area.getRight() - q * area.getWidth() : area.getX() + q * area.getWidth(); };
@@ -175,6 +183,17 @@ void DarkReferenceView::drawSpectrum (Graphics& g) const
     };
     curve (b ? sA : sB, b ? mint : coral, false);
     curve (b ? sB : sA, b ? coral : mint, true);
+
+    // con solo activo, lo que no se escucha queda apagado
+    const bool so[3] { proc.solo[0], proc.solo[1], proc.solo[2] };
+    if (so[0] || so[1] || so[2])
+        for (int k = 0; k < 3; ++k)
+            if (! so[k])
+            {
+                const float x0 = k == 0 ? r.getX() : xOf (k == 1 ? DarkReferenceAudioProcessor::kLowHz : DarkReferenceAudioProcessor::kHighHz);
+                const float x1 = k == 2 ? r.getRight() : xOf (k == 0 ? DarkReferenceAudioProcessor::kLowHz : DarkReferenceAudioProcessor::kHighHz);
+                g.setColour (bg.withAlpha (0.78f)); g.fillRect (R::leftTopRightBottom (x0, r.getY(), x1, r.getBottom()));
+            }
 }
 
 double DarkReferenceView::waveTime (float x) const
@@ -261,7 +280,7 @@ void DarkReferenceView::paint (Graphics& g)
     const bool b = flag ("ab"), m = flag ("match");
     g.setColour (b ? coral : mint); g.fillRoundedRectangle (20, 18, 4, 19, 2);
     g.setColour (ink); g.setFont (brand (16.5f).withExtraKerningFactor (0.06f)); g.drawText ("DARK REFERENCE", 34, 14, 190, 27, Justification::centredLeft, false);
-    g.setColour (dim.brighter (0.2f)); g.setFont (label (12.0f)); g.drawText ("Dark Shape Studios   v0.1", 20, 641, 196, 15, Justification::centred);
+    g.setColour (dim.brighter (0.2f)); g.setFont (label (12.0f)); g.drawText ("Dark Shape Studios   v0.2", 20, 641, 196, 15, Justification::centred);
 
     const int sel = proc.selected();
     const bool ready = proc.track (sel) != nullptr;
@@ -273,9 +292,10 @@ void DarkReferenceView::paint (Graphics& g)
                       : st == P::matchCapped ? "Faltan " + String (proc.matchMissing.load(), 1) + " dB: B ya toca 0 dBFS" : String();
     g.setFont (label (14.0f));
     if (note.isNotEmpty()) { g.setColour (coral); g.drawText (note, rDiff, Justification::centred, false); }
-    else if (la > -69.0f && lb > -69.0f)
+    else if ((m && st == P::matchOk) || (la > -69.0f && lb > -69.0f))
     {
-        const float d = lb - la;
+        // con MATCH, lo que quedo de diferencia; sin MATCH, lo que marcan los medidores
+        const float d = m && st == P::matchOk ? proc.errShort.load() : lb - la;
         g.setColour (std::abs (d) < 0.5f ? mint : ink);
         g.drawText (std::abs (d) < 0.5f ? String ("Mismo volumen") : "B suena " + String (std::abs (d), 1) + (d > 0 ? u8 (" LU más fuerte") : u8 (" LU más bajo")), rDiff, Justification::centred, false);
     }
@@ -312,6 +332,18 @@ void DarkReferenceView::paint (Graphics& g)
     }
 
     drawSpectrum (g);
+    for (int k = 0; k < 3; ++k)
+    {
+        const R q = soloRect (k); const bool on = proc.solo[k];
+        g.setColour (on ? ink : q.contains (hover) ? raised.brighter (0.06f) : raised); g.fillRoundedRectangle (q, 6.0f);
+        g.setColour (on ? ink : line.brighter (0.15f)); g.drawRoundedRectangle (q.reduced (0.6f), 6.0f, 1.2f);
+        const char* name[3] { "SOLO LOWS", "SOLO MIDS", "SOLO HIGHS" }; const char* range[3] { "20 - 200 Hz", "200 Hz - 4 kHz", "4 - 20 kHz" };
+        const bool wide = q.getWidth() > 220.0f;
+        g.setColour (on ? bg : ink.withAlpha (0.85f)); g.setFont (label (14.0f).withExtraKerningFactor (0.05f));
+        g.drawText (name[k], wide ? q.withTrimmedRight (q.getWidth() * 0.42f) : q.withTrimmedLeft (10).withWidth (96), wide ? Justification::centredRight : Justification::centredLeft, false);
+        g.setColour (on ? bg.withAlpha (0.7f) : grey); g.setFont (label (12.5f));
+        g.drawText (range[k], wide ? q.withTrimmedLeft (q.getWidth() * 0.58f + 10.0f) : q.withTrimmedRight (10), wide ? Justification::centredLeft : Justification::centredRight, false);
+    }
     drawWave (g);
     drawButton (g, rPlay, proc.playing ? "PAUSA" : "PLAY", false, coral);
     drawButton (g, rLoop, "LOOP", proc.loopOn(), coral);
@@ -370,6 +402,7 @@ void DarkReferenceView::mouseDown (const MouseEvent& e)
     const auto p = hover = e.position;
     drag = none; dragMoved = false;
     if (rA.contains (p) || rB.contains (p)) return setParam ("ab", flag ("ab") ? 0.0f : 1.0f);   // un click en cualquier lado alterna
+    for (int k = 0; k < 3; ++k) if (soloRect (k).contains (p)) { proc.solo[k] = ! proc.solo[k]; repaint(); return; }
     if (rMatch.contains (p)) return setParam ("match", flag ("match") ? 0.0f : 1.0f);
     if (rPlay.contains (p)) { proc.playing = ! proc.playing; return; }
     if (rLoop.contains (p))
@@ -416,7 +449,9 @@ void DarkReferenceView::mouseDoubleClick (const MouseEvent& e) { if (rTrim.expan
 void DarkReferenceView::mouseMove (const MouseEvent& e)
 {
     hover = e.position;
-    const bool hot = rA.contains (hover) || rB.contains (hover) || rMatch.contains (hover) || rPlay.contains (hover) || rLoop.contains (hover)
+    bool band = false;
+    for (int k = 0; k < 3; ++k) band = band || soloRect (k).contains (hover);
+    const bool hot = band || rA.contains (hover) || rB.contains (hover) || rMatch.contains (hover) || rPlay.contains (hover) || rLoop.contains (hover)
                   || rSync.contains (hover) || rLoad.contains (hover) || slotAt (hover) >= 0;
     setMouseCursor (hot ? MouseCursor::PointingHandCursor : rWave.contains (hover) ? MouseCursor::IBeamCursor : MouseCursor::NormalCursor);
 }

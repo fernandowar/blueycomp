@@ -10,8 +10,8 @@ jobs:
     name: ${{ matrix.project }} (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     env:
-      PNAME: DarkReference-v0.1
-      PVER: 0.1.0
+      PNAME: DarkReference-v0.2
+      PVER: 0.2.0
     strategy:
       fail-fast: false
       matrix:

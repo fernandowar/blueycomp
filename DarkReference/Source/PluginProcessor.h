@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <atomic>
 #include "Track.h"
@@ -60,12 +61,20 @@ public:
     //==== medición para la GUI ====
     struct Meter { std::atomic<float> st { -200.0f }; std::atomic<float> peak[2]; };
     Meter mA, mB;
-    std::atomic<float> matchDb { 0.0f }, matchMissing { 0.0f };
+    std::atomic<float> matchDb { 0.0f }, matchMissing { 0.0f }, errShort { 0.0f };   // err: lo que queda de diferencia, en LU
     std::atomic<int> matchState { matchOff };
     std::atomic<bool> bRunning { false };
     struct Scope { std::array<std::atomic<float>, kFft> l {}, r {}; std::atomic<int> w { 0 }; };
     Scope scA, scB;
     std::atomic<int> uiWidth { 0 };
+
+    //==== solo de bandas: filtra lo que escuchas (A o B); los medidores siguen midiendo todo ====
+    static constexpr float kLowHz = 200.0f, kHighHz = 4000.0f;
+    std::atomic<bool> solo[3] { { false }, { false }, { false } };
+
+   #if DREF_TEST
+    dab::Loud lmTest() const { return lmA.loudness(); }
+   #endif
 
 private:
     struct Slot
@@ -107,6 +116,11 @@ private:
 
     void jump (std::shared_ptr<dab::Track>, juce::int64);
     void computeMatch();
+    void processAB (juce::AudioBuffer<float>&, bool offline);
+    void processSolo (juce::AudioBuffer<float>&, bool offline);
+    juce::dsp::LinkwitzRileyFilter<float> xLow, xHigh, xAlign;
+    float soloMix = 0.0f, bandGain[3] { 1.0f, 1.0f, 1.0f };
+    bool hostWasPlaying = false;
     void renderB (float*, float*, int, bool run);
     static void pushScope (Scope&, const float*, const float*, int);
     static void raise (std::atomic<float>& a, float v) { if (v > a.load (std::memory_order_relaxed)) a.store (v, std::memory_order_relaxed); }

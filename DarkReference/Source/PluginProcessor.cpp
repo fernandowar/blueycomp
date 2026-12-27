@@ -40,6 +40,9 @@ void DarkReferenceAudioProcessor::prepareToPlay (double sr, int block)
 {
     hostRate = sr;
     lmA.prepare (sr); lmB.prepare (sr);
+    for (auto* f : { &xLow, &xHigh, &xAlign }) { f->prepare ({ sr, (uint32) jmax (1, block), 2 }); f->reset(); }
+    xLow.setCutoffFrequency (kLowHz); xHigh.setCutoffFrequency (kHighHz); xAlign.setCutoffFrequency (kHighHz);
+    soloMix = 0.0f; hostWasPlaying = false;
     const int n = jmax (256, block);
     for (auto& b : bufB) b.assign ((size_t) n, 0.0f);
     fadeStep = (float) (1.0 / (0.008 * sr));
@@ -169,22 +172,25 @@ void DarkReferenceAudioProcessor::jump (std::shared_ptr<dab::Track> t, int64 p)
     cur.pos = cur.t != nullptr ? jlimit ((int64) 0, cur.t->length - 1, p) : 0;
 }
 
-// Ganancia de B para que suene al mismo loudness que A: últimos 10 s de tu mezcla
-// contra el loop de la referencia (o los próximos 10 s si no hay loop).
+// Ganancia de B: iguala a la vez el integrado y el short term de las partes fuertes.
+// Una sola ganancia no puede calzar los dos si la dinámica es distinta, así que queda justo al medio
+// y la diferencia que sobra se reparte entre los dos.
 void DarkReferenceAudioProcessor::computeMatch()
 {
-    if (cur.t == nullptr || lmA.memoryBlocks() < 10) { matchState = matchWaiting; return; }
+    if (cur.t == nullptr || lmA.memoryBlocks() < 30) { matchState = matchWaiting; return; }
     const auto& s = slots[(size_t) curSlot];
-    const double a = lmA.memoryEnergy(), now = (double) cur.pos / cur.t->sr;
+    const double now = (double) cur.pos / cur.t->sr;
     const bool inLoop = s.loop && now >= s.l0 - 0.01 && now < s.l1;
-    double b = inLoop ? cur.t->rangeEnergy (s.l0, s.l1)
-                      : jmax (cur.t->rangeEnergy (now, now + 10.0), cur.t->integratedE * 0.398);   // piso integrado - 4 LU: una intro callada no dispara el volumen
-    if (a <= 0.0 || b <= 0.0) { matchState = matchWaiting; return; }
-    float db = (float) (10.0 * std::log10 (a / b));
+    const auto a = lmA.loudness();
+    const auto b = inLoop ? cur.t->rangeLoud (s.l0, s.l1) : cur.t->loud;
+    if (a.integrated <= 0.0 || a.shortTerm <= 0.0 || b.integrated <= 0.0 || b.shortTerm <= 0.0) { matchState = matchWaiting; return; }
+    const float dI = (float) (10.0 * std::log10 (a.integrated / b.integrated)), dS = (float) (10.0 * std::log10 (a.shortTerm / b.shortTerm));
+    float db = 0.5f * (dI + dS);
     const float room = jmax (0.0f, -Decibels::gainToDecibels (inLoop ? cur.t->rangePeak (s.l0, s.l1) : cur.t->peak, -100.0f));   // subir B nunca la hace clipear
     const float missing = jmax (0.0f, db - room);
     db = jmin (db, room);
     matchDb = db; matchMissing = missing;
+    errShort = db - dS;
     matchState = missing > 0.1f ? matchCapped : matchOk;
     matchPending = false;
 }
@@ -235,20 +241,47 @@ void DarkReferenceAudioProcessor::pushScope (Scope& s, const float* l, const flo
 void DarkReferenceAudioProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer&)
 {
     ScopedNoDenormals nd;
+    if (buf.getNumSamples() == 0 || buf.getNumChannels() == 0 || bufB[0].empty()) return;
+    const bool offline = isNonRealtime();
+    processAB (buf, offline);
+    processSolo (buf, offline);
+}
+
+// Tres bandas Linkwitz-Riley de 24 dB/oct. Van después del switch: A y B pasan por el mismo filtro.
+// Sin solo no se toca una sola muestra, y al exportar offline tampoco.
+void DarkReferenceAudioProcessor::processSolo (AudioBuffer<float>& buf, bool offline)
+{
+    bool on[3]; int count = 0;
+    for (int k = 0; k < 3; ++k) { on[k] = solo[k]; count += on[k] ? 1 : 0; }
+    const bool active = count > 0 && count < 3 && ! offline;
+    if (offline) soloMix = 0.0f;
+    const int ch = jmin (2, buf.getNumChannels()), n = buf.getNumSamples();
+    for (int i = 0; i < n; ++i)
+    {
+        soloMix = active ? jmin (1.0f, soloMix + fadeStep) : jmax (0.0f, soloMix - fadeStep);
+        if (active)
+            for (int k = 0; k < 3; ++k)
+            {
+                const float t = on[k] ? 1.0f : 0.0f;
+                bandGain[k] = soloMix <= fadeStep ? t : (t > bandGain[k] ? jmin (t, bandGain[k] + fadeStep) : jmax (t, bandGain[k] - fadeStep));
+            }
+        for (int c = 0; c < ch; ++c)
+        {
+            float* d = buf.getWritePointer (c);
+            float low, rest, mid, high, a, b;
+            xLow.processSample (c, d[i], low, rest);
+            xHigh.processSample (c, rest, mid, high);
+            xAlign.processSample (c, low, a, b);   // misma fase que el corte de arriba
+            if (soloMix > 0.0f) d[i] += soloMix * ((a + b) * bandGain[0] + mid * bandGain[1] + high * bandGain[2] - d[i]);
+        }
+    }
+}
+
+void DarkReferenceAudioProcessor::processAB (AudioBuffer<float>& buf, bool offline)
+{
     const int total = buf.getNumSamples(), ch = buf.getNumChannels();
-    if (total == 0 || ch == 0 || bufB[0].empty()) return;
     const double sr = hostRate;
     float* outL = buf.getWritePointer (0); float* outR = buf.getWritePointer (jmin (1, ch - 1));
-
-    // --- medir A (siempre, aunque estés escuchando B) ---
-    float pk[2] {};
-    for (int i = 0; i < total; ++i)
-    {
-        pk[0] = jmax (pk[0], std::abs (outL[i])); pk[1] = jmax (pk[1], std::abs (outR[i]));
-        if (lmA.push (outL[i], outR[i])) mA.st = lmA.shortTerm();
-    }
-    raise (mA.peak[0], pk[0]); raise (mA.peak[1], pk[1]);
-    pushScope (scA, outL, outR, total);
 
     // --- estado del host ---
     bool hostPlaying = false;
@@ -259,6 +292,20 @@ void DarkReferenceAudioProcessor::processBlock (AudioBuffer<float>& buf, MidiBuf
             if (const auto t = p->getTimeInSamples()) hostSec = (double) *t / sr;
             else if (const auto ts = p->getTimeInSeconds()) hostSec = *ts;
         }
+    if (hostPlaying && ! hostWasPlaying) lmA.restartIntegrated();
+    hostWasPlaying = hostPlaying;
+
+    // --- medir A (siempre, aunque estés escuchando B) ---
+    bool newA = false;
+    float pk[2] {};
+    for (int i = 0; i < total; ++i)
+    {
+        pk[0] = jmax (pk[0], std::abs (outL[i])); pk[1] = jmax (pk[1], std::abs (outR[i]));
+        newA = lmA.push (outL[i], outR[i]) || newA;
+    }
+    if (newA) { mA.st = lmA.shortTerm(); }
+    raise (mA.peak[0], pk[0]); raise (mA.peak[1], pk[1]);
+    pushScope (scA, outL, outR, total);
 
     // --- pista elegida ---
     const int want = sel;
@@ -282,7 +329,7 @@ void DarkReferenceAudioProcessor::processBlock (AudioBuffer<float>& buf, MidiBuf
     if (rematch.exchange (false)) matchPending = true;
 
     // al exportar sale siempre tu mezcla; sin referencia cargada, también
-    const bool wantB = pAB->load() > 0.5f && ! isNonRealtime() && cur.t != nullptr;
+    const bool wantB = pAB->load() > 0.5f && ! offline && cur.t != nullptr;
     const bool run = syncOn ? hostPlaying : (playing.load() && (wantB || mix > 0.0f));
 
     if (syncOn && hostPlaying && cur.t != nullptr)
@@ -298,9 +345,9 @@ void DarkReferenceAudioProcessor::processBlock (AudioBuffer<float>& buf, MidiBuf
         if (std::abs (p - cur.pos) > 32) { jump (cur.t, p); matchPending = true; }
     }
 
-    // --- match: se calcula al cambiar a B, de tema, de zona o de loop; mientras escuchas no se mueve ---
+    // --- match: se calcula al cambiar a B, de tema o de loop; mientras escuchas B no se mueve ---
     const bool matchOn = pMatch->load() > 0.5f;
-    if (matchOn && (! lastMatch || (wantB && ! lastWantB))) matchPending = true;
+    if (matchOn && (! lastMatch || (wantB && ! lastWantB) || (newA && ! wantB && mix <= 0.0f))) matchPending = true;   // en A se mantiene al día
     if (! matchOn) { matchState = matchOff; matchDb = 0.0f; matchMissing = 0.0f; }
     else if (matchPending) computeMatch();
     lastMatch = matchOn; lastWantB = wantB;
