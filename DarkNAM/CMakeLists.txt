@@ -5,7 +5,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "" FORCE)
 endif()
 
-project(DarkNAM VERSION 0.1.0)
+project(DarkNAM VERSION 0.1.1)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -118,7 +118,7 @@ if(DARKNAM_TESTS)
     juce_add_console_app(DarkNAMTests PRODUCT_NAME "DarkNAMTests")
     target_sources(DarkNAMTests PRIVATE
         Tests/Tests.cpp Source/NamEngine.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-    target_compile_definitions(DarkNAMTests PRIVATE JucePlugin_VersionString="0.1.0" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    target_compile_definitions(DarkNAMTests PRIVATE JucePlugin_VersionString="0.1.1" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         NAM_MODELS_DIR="${namcore_SOURCE_DIR}/example_models")
     target_link_libraries(DarkNAMTests PRIVATE DarkNAMData NamCore
         juce::juce_audio_utils juce::juce_audio_formats juce::juce_recommended_config_flags)

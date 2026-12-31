@@ -6,12 +6,14 @@
 #include <cstring>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 
 #include "NAM/container.h"
 #include "NAM/convnet.h"
 #include "NAM/get_dsp.h"
 #include "NAM/linear.h"
 #include "NAM/lstm.h"
+#include "NAM/model_config.h"
 #include "NAM/sequential.h"
 #include "NAM/wavenet/model.h"
 
@@ -19,12 +21,28 @@
 namespace
 {
     // Las arquitecturas se registran solas al arrancar, pero al venir de una librería
-    // estática el enlazador puede descartarlas. Nombrarlas aquí las mantiene dentro.
-    using Factory = std::unique_ptr<nam::ModelConfig> (*) (const nlohmann::json&, double);
-    [[maybe_unused]] const volatile Factory keepArchitectures[] = {
-        &nam::wavenet::create_config, &nam::lstm::create_config, &nam::convnet::create_config,
-        &nam::linear::create_config, &nam::container::create_config, &nam::sequential::create_config
-    };
+    // estática el enlazador descarta las que nadie nombra (en Mac se perdía WaveNet y no
+    // cargaba ningún .nam). Usarlas en código que sí se ejecuta las mantiene dentro.
+    void registerArchitectures()
+    {
+        static const bool done = []
+        {
+            const std::pair<const char*, nam::ConfigParserFunction> all[] = {
+                { "WaveNet",            nam::wavenet::create_config },
+                { "LSTM",               nam::lstm::create_config },
+                { "ConvNet",            nam::convnet::create_config },
+                { "Linear",             nam::linear::create_config },
+                { "SlimmableContainer", nam::container::create_config },
+                { "Sequential",         nam::sequential::create_config }
+            };
+            auto& registry = nam::ConfigParserRegistry::instance();
+            for (const auto& [name, create] : all)
+                if (! registry.has (name))
+                    registry.registerParser (name, create);
+            return true;
+        }();
+        (void) done;
+    }
 
     double bessel0 (double x)
     {
@@ -127,6 +145,8 @@ NamEngine::NamEngine (const std::string* json, double rate, int block, int chans
 {
     if (json == nullptr)
         return;
+
+    registerArchitectures();
 
     // tanh rápida: los NAM clásicos (A1) gastan unas 3 veces menos CPU, con una
     // diferencia cercana a -58 dB. Los A2 no la usan y quedan iguales.

@@ -10,8 +10,8 @@ jobs:
     name: ${{ matrix.project }} (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     env:
-      PNAME: DarkNAM-v0.1
-      PVER: 0.1.0
+      PNAME: DarkNAM-v0.1.1
+      PVER: 0.1.1
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +26,12 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      - name: Comprobar que el plugin trae el motor WaveNet
+        run: |
+          for f in "VST3/${{ matrix.product }}.vst3" "AU/${{ matrix.product }}.component"; do
+            grep -aq "WaveNet requires at least one layer array" "build/${{ matrix.project }}_artefacts/Release/$f/Contents/MacOS/${{ matrix.product }}"
+          done
 
       - name: Sign ad-hoc (macOS)
         if: runner.os == 'macOS'
